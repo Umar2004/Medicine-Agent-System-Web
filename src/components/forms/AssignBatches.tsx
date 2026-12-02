@@ -288,7 +288,6 @@ function withCommittedStock(data: ValidBatches, held: Held | undefined): ValidBa
       productUnit: item.unit,
       supplierId: null,
       supplierName: null,
-      supplierCompanyName: null,
       mfd: item.batchMfd,
       exp: item.batchExp,
       stockQuantity: quantity,

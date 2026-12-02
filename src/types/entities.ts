@@ -185,7 +185,6 @@ export interface Batch {
   productUnit: string | null;
   supplierId: string | null;
   supplierName: string | null;
-  supplierCompanyName: string | null;
   mfd: string | null;
   exp: string | null;
   stockQuantity: number;
@@ -203,8 +202,6 @@ export interface SupplierOption {
   id: string;
   supplierNumber: string;
   name: string;
-  companyId: string;
-  companyName: string;
 }
 
 export interface Customer {
@@ -236,10 +233,9 @@ export interface CustomerSaveResult extends Customer {
   similar: SimilarCustomer[];
 }
 
+/** Shared across companies (no company fields). */
 export interface Supplier {
   id: string;
-  companyId: string;
-  companyName: string;
   supplierNumber: string;
   name: string;
   contactPerson: string | null;

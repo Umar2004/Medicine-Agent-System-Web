@@ -277,20 +277,20 @@ medicine-agent/
 ### Multi-Tenancy Model
 
 ```
-SHARED (No company_id — one physical warehouse):
+SHARED (No company scope — one physical warehouse):
   ├── products
   ├── product_batches
-  └── manufacturers
+  ├── manufacturers
+  └── suppliers                             (shared since Phase 3; legacy company_id column unused)
 
 COMPANY-SCOPED (Has company_id — filtered in ALL queries):
   ├── customers
-  ├── suppliers
   ├── quotations + quotation_items          (QT — never touch inventory)
   ├── orders + order_items                  (PI and CI — see document_type)
   ├── document_revisions                    (QT/PI version history; scoped via the parent document)
   ├── invoices + invoice_items + invoice_files
   ├── company_bank_details
-  ├── supplier_price_history
+  ├── supplier_price_history                (company_id = the company whose order recorded the price)
   └── packing_lists + packing_list_items
 ```
 
@@ -450,10 +450,10 @@ CREATE TABLE customers (
   UNIQUE(company_id, code)
 );
 
-CREATE TABLE suppliers (
+CREATE TABLE suppliers (                       -- SHARED (no company scope)
   id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  company_id            UUID NOT NULL REFERENCES companies(id),
-  supplier_number       TEXT NOT NULL,           -- SUPP-0000001
+  company_id            UUID REFERENCES companies(id),  -- LEGACY, nullable, not read or written (drop later)
+  supplier_number       TEXT NOT NULL UNIQUE,    -- SUPP-0000001, system-wide (renumbered by created_at in migration 0010)
   name                  TEXT NOT NULL,
   contact_person        TEXT,
   phone                 TEXT,
@@ -464,8 +464,7 @@ CREATE TABLE suppliers (
   country               TEXT,
   created_at            TIMESTAMPTZ DEFAULT NOW(),
   updated_at            TIMESTAMPTZ DEFAULT NOW(),
-  is_deleted            BOOLEAN DEFAULT FALSE,
-  UNIQUE(company_id, supplier_number)
+  is_deleted            BOOLEAN DEFAULT FALSE
 );
 
 CREATE TABLE supplier_price_history (
@@ -921,7 +920,7 @@ All use count of ALL records (including soft-deleted) + 1:
 |--------|--------|---------|
 | Product | `PROD-{D7}` | PROD-0000001 |
 | Customer | `CUSTOMER-{D7}` | CUSTOMER-0000001 |
-| Supplier | `SUPP-{D7}` | SUPP-0000001 |
+| Supplier | `SUPP-{D7}` | SUPP-0000001 (system-wide; suppliers are shared) |
 | Manufacturer | `MFG-{D8}` | MFG-00000001 |
 | Quotation | `QT-{customerCode}-{D4}` | QT-SFL-0001 (seq per company, counts only `QT-` numbers) |
 | Proforma Invoice | `PI-{customerCode}-{D4}` | PI-SFL-0001 (seq per company, counts only `PI-` numbers; the CI keeps this order number) |
@@ -1117,6 +1116,14 @@ export const ACTION_TYPES = {
 
 ### Customers, Suppliers, Manufacturers — Standard CRUD
 
+Customers are company-scoped. Suppliers and manufacturers are SHARED: no `X-Company-Id` needed, and the owner can
+create and edit them in "All companies" mode. `GET /api/suppliers/options` lists every supplier (batch form).
+Supplier price comparison (`/api/products/[id]/best-supplier-price`, `/supplier-history`) stays company-scoped
+through `supplier_price_history.company_id`; the owner in "All companies" mode sees every company's rows with a Company column.
+
+Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only CSV) → review, fill `keep_id` →
+`npm run db:merge-suppliers -- [--dry-run]`. `db:import-legacy` maps legacy duplicates through the same CSV.
+
 ### Quotations (COMPANY-SCOPED) — QT
 | Method | Route | Description |
 |--------|-------|-------------|
@@ -1283,7 +1290,7 @@ Features: 5-min cache, Excel/PDF export, owner cross-company view, time-series b
 - Tokens stored in **httpOnly cookies** (not localStorage)
 - **snake_case** DB columns, **camelCase** TypeScript
 - **Always filter `is_deleted = false`** except for number generation counts
-- **Company-scoped queries** always include `company_id` (except products/batches/manufacturers)
+- **Company-scoped queries** always include `company_id` (except products/batches/manufacturers/suppliers)
 - **Transactions** for multi-step mutations
 - **Tailwind CSS v4** only — no inline styles
 - **Zod** validation on both client and server

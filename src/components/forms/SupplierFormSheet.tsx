@@ -9,7 +9,6 @@ import { FormField } from "@/components/forms/FormField";
 import { FormSheet } from "@/components/shared/FormSheet";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { useCompany } from "@/hooks/use-company";
 import { showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
 import { supplierSchema, type SupplierInput } from "@/lib/validations/suppliers";
@@ -39,7 +38,6 @@ export function SupplierFormSheet({
 }) {
   const isEdit = !!supplier;
   const queryClient = useQueryClient();
-  const { currentCompany } = useCompany();
   const { register, handleSubmit, reset, formState } = useForm<SupplierInput>({
     resolver: zodResolver(supplierSchema),
     defaultValues: toFormValues(supplier),
@@ -68,7 +66,7 @@ export function SupplierFormSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={isEdit ? `Edit ${supplier.supplierNumber}` : "New supplier"}
-      description={<>{isEdit ? supplier.companyName : currentCompany?.name} · The supplier number is generated automatically.</>}
+      description="Shared by all companies · The supplier number is generated automatically."
       formId="supplier-form"
       onSubmit={handleSubmit((values) => save.mutate(values))}
       submitLabel={isEdit ? "Save changes" : "Create supplier"}

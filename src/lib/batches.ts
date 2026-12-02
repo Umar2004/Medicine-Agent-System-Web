@@ -1,7 +1,6 @@
 import "server-only";
 import { and, eq, ne, sql, type SQL } from "drizzle-orm";
 import {
-  companies,
   db,
   invoiceItems,
   invoices,
@@ -77,7 +76,6 @@ export const batchColumns = {
   productUnit: products.unit,
   supplierId: productBatches.supplierId,
   supplierName: suppliers.name,
-  supplierCompanyName: companies.name,
   mfd: productBatches.mfd,
   exp: productBatches.exp,
   stockQuantity: productBatches.stockQuantity,
@@ -92,8 +90,7 @@ export function batchQuery() {
     .select(batchColumns)
     .from(productBatches)
     .innerJoin(products, eq(products.id, productBatches.productId))
-    .leftJoin(suppliers, eq(suppliers.id, productBatches.supplierId))
-    .leftJoin(companies, eq(companies.id, suppliers.companyId));
+    .leftJoin(suppliers, eq(suppliers.id, productBatches.supplierId));
 }
 
 export async function findBatch(id: string) {
@@ -149,16 +146,15 @@ export async function assertProductExists(productId: string): Promise<void> {
   if (!row) throw errors.badRequest("Selected product does not exist");
 }
 
-/** Returns the supplier's company (needed for price history), or null when no supplier. */
-export async function supplierCompany(supplierId: string | null): Promise<string | null> {
-  if (!supplierId) return null;
+/** A batch's supplier (optional) must exist. Suppliers are shared, so any supplier fits any batch. */
+export async function assertSupplierExists(supplierId: string | null): Promise<void> {
+  if (!supplierId) return;
   const [row] = await db
-    .select({ companyId: suppliers.companyId })
+    .select({ id: suppliers.id })
     .from(suppliers)
     .where(and(eq(suppliers.id, supplierId), eq(suppliers.isDeleted, false)))
     .limit(1);
   if (!row) throw errors.badRequest("Selected supplier does not exist");
-  return row.companyId;
 }
 
 /** Read access to batches: these pages need batch data. */

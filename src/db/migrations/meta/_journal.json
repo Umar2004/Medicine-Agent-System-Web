@@ -71,6 +71,13 @@
       "when": 1796217286642,
       "tag": "0009_line_costs",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796219382701,
+      "tag": "0010_shared_suppliers",
+      "breakpoints": true
     }
   ]
 }

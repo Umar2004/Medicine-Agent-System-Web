@@ -6,7 +6,7 @@
 //   - any cost value of the document (QT/PI line costs, CI supplier_price_lkr, legacy batch cost_price of the
 //     assigned batches) written as 1234.50 or 1,234.50 — unless the same amount is one of the document's own
 //     printed figures (a USD price/total, freight, weight…), which is a coincidence, not a leak
-//   - the name of any supplier of the document's company, or of the supplier of an assigned batch — unless that
+//   - the name of any supplier (suppliers are shared across companies) — unless that
 //     word is also one of the document's own customer / product / manufacturer / party names
 //
 // Usage:
@@ -172,7 +172,8 @@ async function main() {
     const found = await rows(q);
     if (found.length === 0) throw new Error(`${kind} ${id} not found`);
     const companyId = String(found[0].company_id);
-    const companySuppliers = await rows(sql`select name from app.suppliers where company_id = ${companyId}::uuid`);
+    // Suppliers are shared (Phase 3): every supplier name is forbidden on every document.
+    const companySuppliers = await rows(sql`select name from app.suppliers`);
     const costs = [...new Set(found.map((r) => r.cost).filter((c) => c !== null).map(Number))].filter((c) => c > 0);
     const suppliers = [
       ...new Set(

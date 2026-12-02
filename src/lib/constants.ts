@@ -239,6 +239,7 @@ export const ACTION_TYPES = {
   SUPPLIER_CREATED: "SupplierCreated",
   SUPPLIER_UPDATED: "SupplierUpdated",
   SUPPLIER_DELETED: "SupplierDeleted",
+  SUPPLIER_MERGED: "SupplierMerged",
   MANUFACTURER_CREATED: "ManufacturerCreated",
   MANUFACTURER_UPDATED: "ManufacturerUpdated",
   MANUFACTURER_DELETED: "ManufacturerDeleted",

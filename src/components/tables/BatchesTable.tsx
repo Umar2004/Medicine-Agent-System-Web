@@ -112,10 +112,7 @@ export function BatchesTable({ productId }: { /** Embedded on a product page: fi
         header: "Supplier",
         cell: ({ row }) =>
           row.original.supplierName ? (
-            <div>
-              <div>{row.original.supplierName}</div>
-              <div className="text-xs text-text-muted">{row.original.supplierCompanyName}</div>
-            </div>
+            <div>{row.original.supplierName}</div>
           ) : (
             muted
           ),

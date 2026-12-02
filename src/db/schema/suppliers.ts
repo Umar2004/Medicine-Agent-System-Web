@@ -5,14 +5,14 @@ import { companies } from "./companies";
 import { orders } from "./orders";
 import { products } from "./products";
 
+/** Shared across companies since Phase 3 (like products/batches/manufacturers). */
 export const suppliers = appSchema.table(
   "suppliers",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    companyId: uuid("company_id")
-      .notNull()
-      .references(() => companies.id),
-    supplierNumber: text("supplier_number").notNull(), // SUPP-0000001
+    /** Legacy only: the company that first entered the supplier. Not read or written by the app; drop later. */
+    companyId: uuid("company_id").references(() => companies.id),
+    supplierNumber: text("supplier_number").notNull(), // SUPP-0000001, unique system-wide
     name: text("name").notNull(),
     contactPerson: text("contact_person"),
     phone: text("phone"),
@@ -26,12 +26,12 @@ export const suppliers = appSchema.table(
     isDeleted: boolean("is_deleted").notNull().default(false),
   },
   (t) => [
-    unique("suppliers_company_number_uq").on(t.companyId, t.supplierNumber),
+    unique("suppliers_number_uq").on(t.supplierNumber),
     index("suppliers_company_idx").on(t.companyId),
   ],
 );
 
-/** Recorded automatically from batch create/update; company comes from the supplier. */
+/** Supplier prices. `company_id` = the company whose order (QT/PI line cost) recorded the price. */
 export const supplierPriceHistory = appSchema.table(
   "supplier_price_history",
   {

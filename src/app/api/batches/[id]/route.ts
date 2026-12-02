@@ -11,7 +11,7 @@ import {
   currentMonthIndex,
   deactivateExpiredBatches,
   findBatch,
-  supplierCompany,
+  assertSupplierExists,
 } from "@/lib/batches";
 import { ACTION_TYPES } from "@/lib/constants";
 import { requireAnyModule, requirePermission } from "@/lib/permissions";
@@ -56,7 +56,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
   }
 
   const supplierId = emptyToNull(input.supplierId);
-  await supplierCompany(supplierId); // the supplier must exist
+  await assertSupplierExists(supplierId);
 
   await db.transaction(async (tx) => {
     await tx

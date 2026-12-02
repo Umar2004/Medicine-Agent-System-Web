@@ -1,9 +1,8 @@
 import { and, asc, count, desc, eq, ilike, or, type AnyColumn, type SQLWrapper } from "drizzle-orm";
-import { companies, db, suppliers } from "@/db";
+import { db, suppliers } from "@/db";
 import { handler, likePattern, ok, paginated, parseBody, parsePagination, parseSort } from "@/lib/api";
 import { auditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
-import { companyScope, requireCompany, resolveCompany } from "@/lib/company-context";
 import { ACTION_TYPES } from "@/lib/constants";
 import { formatNumber, nextSequence, NUMBER_FORMATS, withNumberRetry } from "@/lib/number-generator";
 import { requireAnyModule, requirePermission } from "@/lib/permissions";
@@ -21,8 +20,8 @@ const sortColumns: Record<SupplierSortField, AnyColumn | SQLWrapper> = {
 
 export const GET = handler(async (req) => {
   const user = await requireAuth(req);
-  const companyId = await resolveCompany(req, user);
-  await requireAnyModule(user, SUPPLIER_READ_ROUTES, { meta: getRequestMeta(req), companyId });
+  // Shared master data: no company scope (CLAUDE.md §5).
+  await requireAnyModule(user, SUPPLIER_READ_ROUTES, { meta: getRequestMeta(req), companyId: null });
 
   const params = req.nextUrl.searchParams;
   const { page, pageSize, offset } = parsePagination(params);
@@ -31,7 +30,6 @@ export const GET = handler(async (req) => {
 
   const where = and(
     eq(suppliers.isDeleted, false),
-    companyScope(suppliers.companyId, companyId),
     search
       ? or(
           ilike(suppliers.name, likePattern(search)),
@@ -46,7 +44,7 @@ export const GET = handler(async (req) => {
   const [rows, [{ total }]] = await Promise.all([
     supplierQuery()
       .where(where)
-      .orderBy((isDesc ? desc : asc)(sortColumns[sortBy]), asc(companies.name), asc(suppliers.id))
+      .orderBy((isDesc ? desc : asc)(sortColumns[sortBy]), asc(suppliers.id))
       .limit(pageSize)
       .offset(offset),
     db.select({ total: count() }).from(suppliers).where(where),
@@ -58,17 +56,16 @@ export const GET = handler(async (req) => {
 export const POST = handler(async (req) => {
   const user = await requireAuth(req);
   const meta = getRequestMeta(req);
-  const companyId = await requireCompany(req, user);
-  await requirePermission(user, "manage_suppliers", { meta, companyId });
+  // Shared: no company needed, so the owner can create suppliers in "All companies" mode too.
+  await requirePermission(user, "manage_suppliers", { meta, companyId: null });
 
   const input = await parseBody(req, supplierSchema);
 
-  const created = await withNumberRetry("suppliers_company_number_uq", async () => {
-    const seq = await nextSequence(db, suppliers, suppliers.supplierNumber, eq(suppliers.companyId, companyId));
+  const created = await withNumberRetry("suppliers_number_uq", async () => {
+    const seq = await nextSequence(db, suppliers, suppliers.supplierNumber);
     const [row] = await db
       .insert(suppliers)
       .values({
-        companyId,
         supplierNumber: formatNumber(NUMBER_FORMATS.supplier, seq),
         name: input.name,
         contactPerson: emptyToNull(input.contactPerson),
@@ -86,7 +83,7 @@ export const POST = handler(async (req) => {
   const supplier = await findSupplier(created.id);
   auditLog({
     user,
-    companyId,
+    companyId: null,
     actionType: ACTION_TYPES.SUPPLIER_CREATED,
     entityName: "Supplier",
     entityId: created.id,

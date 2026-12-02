@@ -84,7 +84,7 @@ export function BatchFormSheet({
     [products.data],
   );
   const supplierOptions = useMemo(
-    () => (suppliers.data ?? []).map((s) => ({ value: s.id, label: s.name, hint: s.companyName })),
+    () => (suppliers.data ?? []).map((s) => ({ value: s.id, label: s.name, hint: s.supplierNumber })),
     [suppliers.data],
   );
 

@@ -1,11 +1,10 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
-import { companies, db, suppliers } from "@/db";
+import { db, suppliers } from "@/db";
 
+/** Suppliers are shared across companies (Phase 3): no company column, no company filter. */
 export const supplierColumns = {
   id: suppliers.id,
-  companyId: suppliers.companyId,
-  companyName: companies.name,
   supplierNumber: suppliers.supplierNumber,
   name: suppliers.name,
   contactPerson: suppliers.contactPerson,
@@ -20,19 +19,12 @@ export const supplierColumns = {
 };
 
 export function supplierQuery() {
-  return db.select(supplierColumns).from(suppliers).innerJoin(companies, eq(companies.id, suppliers.companyId));
+  return db.select(supplierColumns).from(suppliers);
 }
 
-/** Loads a supplier; when companyId is given the record must belong to it. */
-export async function findSupplier(id: string, companyId?: string | null) {
+export async function findSupplier(id: string) {
   const [row] = await supplierQuery()
-    .where(
-      and(
-        eq(suppliers.id, id),
-        eq(suppliers.isDeleted, false),
-        companyId ? eq(suppliers.companyId, companyId) : undefined,
-      ),
-    )
+    .where(and(eq(suppliers.id, id), eq(suppliers.isDeleted, false)))
     .limit(1);
   return row ?? null;
 }

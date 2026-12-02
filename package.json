@@ -13,7 +13,9 @@
     "db:seed": "tsx scripts/seed.ts",
     "db:studio": "drizzle-kit studio",
     "db:import-legacy": "tsx scripts/import-legacy.ts",
-    "check:pdf-leaks": "tsx --tsconfig scripts/tsconfig.pdf.json --require ./scripts/server-only-stub.cjs scripts/check-pdf-leaks.ts"
+    "check:pdf-leaks": "tsx --tsconfig scripts/tsconfig.pdf.json --require ./scripts/server-only-stub.cjs scripts/check-pdf-leaks.ts",
+    "report:duplicate-suppliers": "tsx scripts/report-duplicate-suppliers.ts",
+    "db:merge-suppliers": "tsx scripts/merge-suppliers.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.2",

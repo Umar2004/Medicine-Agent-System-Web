@@ -46,7 +46,16 @@ function Change({ current, previous }: { current: number; previous: number | nul
   );
 }
 
-function PriceDetail({ product, companyKey }: { product: SupplierPriceSummary; companyKey: string | null }) {
+/** `showCompany`: the owner's "All companies" view, where prices recorded by different companies are mixed. */
+function PriceDetail({
+  product,
+  companyKey,
+  showCompany,
+}: {
+  product: SupplierPriceSummary;
+  companyKey: string | null;
+  showCompany: boolean;
+}) {
   const compare = useQuery({
     queryKey: ["supplier-prices", companyKey, product.productId, "best"],
     queryFn: () =>
@@ -91,6 +100,7 @@ function PriceDetail({ product, companyKey }: { product: SupplierPriceSummary; c
                             </div>
                             <div className="text-xs text-text-muted">
                               {formatDate(r.recordedAt)} · {r.records} record{r.records === 1 ? "" : "s"}
+                              {showCompany && ` · ${r.companyName}`}
                             </div>
                           </td>
                           <td className="w-20 px-2 py-2 text-right">
@@ -124,6 +134,7 @@ function PriceDetail({ product, companyKey }: { product: SupplierPriceSummary; c
                 <tr>
                   <th className="px-3 py-1.5 text-left font-medium">Date</th>
                   <th className="px-3 py-1.5 text-left font-medium">Supplier</th>
+                  {showCompany && <th className="px-3 py-1.5 text-left font-medium">Company</th>}
                   <th className="px-3 py-1.5 text-left font-medium">Type</th>
                   <th className="px-3 py-1.5 text-left font-medium">Source</th>
                   <th className="px-3 py-1.5 text-right font-medium">Price</th>
@@ -138,6 +149,7 @@ function PriceDetail({ product, companyKey }: { product: SupplierPriceSummary; c
                       {h.supplierDeleted && <span className="ml-1 text-xs text-text-muted">(deleted)</span>}
                       {h.notes && <div className="text-xs text-text-muted">{h.notes}</div>}
                     </td>
+                    {showCompany && <td className="px-3 py-1.5 text-text-secondary">{h.companyName}</td>}
                     <td className="px-3 py-1.5 text-text-secondary">{typeLabel(h.priceType)}</td>
                     <td className="px-3 py-1.5 text-xs whitespace-nowrap">
                       <span
@@ -169,7 +181,7 @@ function PriceDetail({ product, companyKey }: { product: SupplierPriceSummary; c
 /** Supplier cost comparison (LKR): access is manage_suppliers or view_reports (CLAUDE.md §6). */
 export function SupplierPricesTable() {
   const { can } = usePermissions();
-  const { companyId } = useCompany();
+  const { companyId, isAllCompanies } = useCompany();
   const allowed = can("manage_suppliers") || can("view_reports");
   const { params, search, setSearch, tableProps } = useServerTable({ id: "brandName" });
   const [selected, setSelected] = useState<SupplierPriceSummary | null>(null);
@@ -253,7 +265,7 @@ export function SupplierPricesTable() {
                   {[selected.productNumber, selected.genericName, selected.unit].filter(Boolean).join(" · ")}
                 </SheetDescription>
               </SheetHeader>
-              <PriceDetail product={selected} companyKey={companyId} />
+              <PriceDetail product={selected} companyKey={companyId} showCompany={isAllCompanies} />
             </>
           )}
         </SheetContent>

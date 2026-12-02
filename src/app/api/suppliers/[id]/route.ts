@@ -3,7 +3,6 @@ import { db, productBatches, suppliers } from "@/db";
 import { errors, handler, ok, parseBody, requireUuid } from "@/lib/api";
 import { auditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
-import { requireCompany, resolveCompany } from "@/lib/company-context";
 import { ACTION_TYPES } from "@/lib/constants";
 import { requireAnyModule, requirePermission } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
@@ -15,10 +14,9 @@ type Params = { id: string };
 export const GET = handler<Params>(async (req, { params }) => {
   const id = requireUuid((await params).id, "Supplier");
   const user = await requireAuth(req);
-  const companyId = await resolveCompany(req, user);
-  await requireAnyModule(user, SUPPLIER_READ_ROUTES, { meta: getRequestMeta(req), companyId });
+  await requireAnyModule(user, SUPPLIER_READ_ROUTES, { meta: getRequestMeta(req), companyId: null });
 
-  const supplier = await findSupplier(id, companyId);
+  const supplier = await findSupplier(id);
   if (!supplier) throw errors.notFound("Supplier");
   return ok(supplier);
 });
@@ -27,10 +25,9 @@ export const PUT = handler<Params>(async (req, { params }) => {
   const id = requireUuid((await params).id, "Supplier");
   const user = await requireAuth(req);
   const meta = getRequestMeta(req);
-  const companyId = await requireCompany(req, user);
-  await requirePermission(user, "manage_suppliers", { meta, companyId });
+  await requirePermission(user, "manage_suppliers", { meta, companyId: null });
 
-  const before = await findSupplier(id, companyId);
+  const before = await findSupplier(id);
   if (!before) throw errors.notFound("Supplier");
   const input = await parseBody(req, supplierSchema);
 
@@ -52,7 +49,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
   const after = await findSupplier(id);
   auditLog({
     user,
-    companyId,
+    companyId: null,
     actionType: ACTION_TYPES.SUPPLIER_UPDATED,
     entityName: "Supplier",
     entityId: id,
@@ -67,10 +64,9 @@ export const DELETE = handler<Params>(async (req, { params }) => {
   const id = requireUuid((await params).id, "Supplier");
   const user = await requireAuth(req);
   const meta = getRequestMeta(req);
-  const companyId = await requireCompany(req, user);
-  await requirePermission(user, "manage_suppliers", { meta, companyId });
+  await requirePermission(user, "manage_suppliers", { meta, companyId: null });
 
-  const before = await findSupplier(id, companyId);
+  const before = await findSupplier(id);
   if (!before) throw errors.notFound("Supplier");
 
   const [{ n }] = await db
@@ -87,7 +83,7 @@ export const DELETE = handler<Params>(async (req, { params }) => {
 
   auditLog({
     user,
-    companyId,
+    companyId: null,
     actionType: ACTION_TYPES.SUPPLIER_DELETED,
     entityName: "Supplier",
     entityId: id,

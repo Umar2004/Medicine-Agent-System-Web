@@ -13,7 +13,7 @@ import {
   expSortKey,
   findBatch,
   statusFilter,
-  supplierCompany,
+  assertSupplierExists,
 } from "@/lib/batches";
 import { ACTION_TYPES } from "@/lib/constants";
 import { requireAnyModule, requirePermission } from "@/lib/permissions";
@@ -93,7 +93,7 @@ export const POST = handler(async (req) => {
   await assertProductExists(input.productId);
   await assertBatchNumberFree(input.productId, input.batchNumber);
   const supplierId = emptyToNull(input.supplierId);
-  await supplierCompany(supplierId); // the supplier must exist
+  await assertSupplierExists(supplierId);
   const isExpiredNow = monthIndex(input.exp) < currentMonthIndex();
 
   const id = await db.transaction(async (tx) => {

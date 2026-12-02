@@ -1,16 +1,20 @@
 // One-way import of the legacy .NET data (public.*) into the new app schema (app.*).
 // Usage: npm run db:import-legacy            (apply)
 //        npm run db:import-legacy -- --dry-run (run everything, then roll back)
+//        --supplier-map <file.csv>  reviewed duplicate-supplier CSV (default audit/phases/phase-3-supplier-duplicates.csv)
 //
 // Safe to re-run: rows keep their legacy UUIDs and are upserted by id, so the latest
 // legacy state wins for legacy records. Records created in the new app are never touched.
 // The legacy tables are only read — never written.
 import { config } from "dotenv";
 import postgres from "postgres";
+import { readSupplierMergeMap } from "./supplier-merge-map";
 
 config({ path: ".env.local", quiet: true });
 
 const DRY_RUN = process.argv.includes("--dry-run");
+const mapArg = process.argv.indexOf("--supplier-map");
+const SUPPLIER_MAP = readSupplierMergeMap(mapArg > -1 ? process.argv[mapArg + 1] : undefined);
 const ROLLBACK = Symbol("rollback");
 
 type Sql = postgres.TransactionSql;
@@ -104,21 +108,38 @@ async function run(tx: Sql): Promise<void> {
       generic_name = excluded.generic_name, manufacturer_id = excluded.manufacturer_id, unit = excluded.unit,
       country = excluded.country, is_deleted = excluded.is_deleted, updated_at = now()`);
 
-  await step("suppliers", tx`
-    insert into app.suppliers (id, company_id, supplier_number, name, phone, contact_number, email, country, created_at, is_deleted)
-    select supplier_id, company_id, supplier_number, supplier_name, phone_number, contact_number, email, country,
-           coalesce(created_at, now()), coalesce(is_deleted, false)
-    from public.suppliers
-    where company_id is not null
-    on conflict (id) do update set supplier_number = excluded.supplier_number, name = excluded.name,
-      phone = excluded.phone, contact_number = excluded.contact_number, email = excluded.email,
-      country = excluded.country, is_deleted = excluded.is_deleted, updated_at = now()`);
+  // Suppliers are shared (Phase 3): no company, and SUPP- numbers are unique system-wide. Duplicates merged by
+  // scripts/merge-suppliers.ts are mapped through the same reviewed CSV: their batches and prices go to the kept
+  // supplier and they stay deleted.
+  await tx`create temp table supplier_merge_map (from_id uuid primary key, keep_id uuid not null) on commit drop`;
+  if (SUPPLIER_MAP.size > 0) {
+    await tx`insert into supplier_merge_map ${tx([...SUPPLIER_MAP].map(([from_id, keep_id]) => ({ from_id, keep_id })))}`;
+  }
+  // Existing suppliers: legacy wins for the details, never for the number.
+  await step("suppliers (updated)", tx`
+    update app.suppliers a set name = l.supplier_name, phone = l.phone_number, contact_number = l.contact_number,
+           email = l.email, country = l.country,
+           is_deleted = coalesce(l.is_deleted, false) or exists (select 1 from supplier_merge_map m where m.from_id = a.id),
+           updated_at = now()
+    from public.suppliers l
+    where a.id = l.supplier_id`);
+  // New legacy suppliers get the next global numbers, oldest first.
+  await step("suppliers (new)", tx`
+    insert into app.suppliers (id, supplier_number, name, phone, contact_number, email, country, created_at, is_deleted)
+    select l.supplier_id,
+           'SUPP-' || lpad((base.n + row_number() over (order by l.created_at nulls last, l.supplier_id))::text, 7, '0'),
+           l.supplier_name, l.phone_number, l.contact_number, l.email, l.country, coalesce(l.created_at, now()),
+           coalesce(l.is_deleted, false) or exists (select 1 from supplier_merge_map m where m.from_id = l.supplier_id)
+    from public.suppliers l
+    cross join (select greatest(count(*), coalesce(max(substring(supplier_number from '([0-9]+)$')::int), 0)) as n
+                from app.suppliers) base
+    where not exists (select 1 from app.suppliers a where a.id = l.supplier_id)`);
 
   // Legacy batches carry both prices; purchase_type says which one the company paid.
   await step("product_batches", tx`
     insert into app.product_batches (id, batch_number, product_id, supplier_id, mfd, exp, stock_quantity, cost_price,
                                      price_type, is_active, created_at, is_deleted)
-    select b.batch_id, b.batch_number, b.product_id, s.id, to_char(b.mfd, 'MM/YYYY'), to_char(b.exp, 'MM/YYYY'),
+    select b.batch_id, b.batch_number, b.product_id, coalesce(mm.keep_id, s.id), to_char(b.mfd, 'MM/YYYY'), to_char(b.exp, 'MM/YYYY'),
            greatest(coalesce(b.stock_quantity, 0), 0),
            case when lower(b.purchase_type) = 'retail' then b.retail_price_lkr else b.wholesale_price_lkr end,
            case lower(b.purchase_type) when 'retail' then 'retail' when 'wholesale' then 'wholesale' end,
@@ -126,6 +147,7 @@ async function run(tx: Sql): Promise<void> {
     from public.product_batches b
     join app.products p on p.id = b.product_id
     left join app.suppliers s on s.id = b.supplier_id
+    left join supplier_merge_map mm on mm.from_id = s.id
     on conflict (id) do update set batch_number = excluded.batch_number, supplier_id = excluded.supplier_id,
       mfd = excluded.mfd, exp = excluded.exp, stock_quantity = excluded.stock_quantity,
       cost_price = excluded.cost_price, price_type = excluded.price_type, is_active = excluded.is_active,
@@ -133,12 +155,17 @@ async function run(tx: Sql): Promise<void> {
 
   await step("supplier_price_history", tx`
     insert into app.supplier_price_history (id, supplier_id, product_id, company_id, price_lkr, recorded_at, notes, source)
-    select h.history_id, h.supplier_id, h.product_id, s.company_id, h.price, coalesce(h.effective_date, now()),
+    select h.history_id, coalesce(mm.keep_id, s.id), h.product_id, c.id, h.price, coalesce(h.effective_date, now()),
            case when coalesce(h.currency, 'LKR') <> 'LKR' then 'Currency: ' || h.currency end, 'legacy_batch'
     from public.supplier_price_history h
     join app.suppliers s on s.id = h.supplier_id
+    left join supplier_merge_map mm on mm.from_id = s.id
+    -- the price's company = the legacy supplier's company (app suppliers no longer carry one)
+    join public.suppliers ls on ls.supplier_id = h.supplier_id
+    join app.companies c on c.id = ls.company_id
     join app.products p on p.id = h.product_id
-    on conflict (id) do update set price_lkr = excluded.price_lkr, recorded_at = excluded.recorded_at`);
+    on conflict (id) do update set supplier_id = excluded.supplier_id, price_lkr = excluded.price_lkr,
+      recorded_at = excluded.recorded_at`);
 
   // Customers need a short code (used in invoice numbers). Generate one only for customers
   // that are new to the app; never change a code once assigned.
@@ -412,7 +439,7 @@ async function run(tx: Sql): Promise<void> {
   console.log(`  order lines (no product / order)       ${skipped.items}`);
   console.log(`  batches (no product)                   ${skipped.batches}`);
   console.log(`  customers (no company)                 ${skipped.customers}`);
-  console.log(`  suppliers (no company)                 ${skipped.suppliers}`);
+  console.log(`  suppliers                              ${skipped.suppliers}`);
   console.log(`  rows in legacy public.invoices         ${skipped.legacy_invoices} (unused by the old app; skipped)`);
   if (merged.length) {
     console.log(`\nMerged into existing app users (same username): ${merged.map((u) => u.username).join(", ")}`);
