@@ -492,8 +492,8 @@ CREATE TABLE quotations (
   show_freight          BOOLEAN DEFAULT FALSE,    -- optional sections: OFF by default on quotations
   show_bank_details     BOOLEAN DEFAULT FALSE,
   show_other_details    BOOLEAN DEFAULT FALSE,
-  air_freight           DECIMAL(18,2) DEFAULT 0,
-  handling_documentation DECIMAL(18,2) DEFAULT 0,
+  air_freight           DECIMAL(18,2) DEFAULT 0,  -- ONE combined "air freight, handling & documentation charges" amount
+  handling_documentation DECIMAL(18,2) DEFAULT 0, -- RETIRED (migration 0008 folded it into air_freight; always 0, not read/written; drop later)
   total_cnf             DECIMAL(18,2) DEFAULT 0,  -- freight counts only when show_freight
   cnf_destination       TEXT,
   shipping_type         TEXT,                     -- always 'By Air' (no UI choice; SHIPPING_MODE)
@@ -545,8 +545,8 @@ CREATE TABLE orders (
     -- PI: 'draft','sent','negotiating','confirmed','batch_assigned'
     -- CI: 'invoiced','completed'      any stage: 'cancelled'
   customer_id           UUID NOT NULL REFERENCES customers(id),
-  air_freight           DECIMAL(18,2) DEFAULT 0,
-  handling_documentation DECIMAL(18,2) DEFAULT 0,
+  air_freight           DECIMAL(18,2) DEFAULT 0,  -- ONE combined "air freight, handling & documentation charges" amount
+  handling_documentation DECIMAL(18,2) DEFAULT 0, -- RETIRED (migration 0008 folded it into air_freight; always 0, not read/written; drop later)
   total_cnf             DECIMAL(18,2) DEFAULT 0,
   cnf_destination       TEXT,
   show_mfd              BOOLEAN DEFAULT TRUE,
@@ -611,8 +611,8 @@ CREATE TABLE invoices (
   invoice_number        TEXT NOT NULL,
   order_id              UUID REFERENCES orders(id),
   status                TEXT NOT NULL DEFAULT 'draft',  -- 'draft','issued','cancelled'
-  air_freight           DECIMAL(18,2) DEFAULT 0,
-  handling_documentation DECIMAL(18,2) DEFAULT 0,
+  air_freight           DECIMAL(18,2) DEFAULT 0,  -- ONE combined "air freight, handling & documentation charges" amount
+  handling_documentation DECIMAL(18,2) DEFAULT 0, -- RETIRED (migration 0008 folded it into air_freight; always 0, not read/written; drop later)
   total_cnf             DECIMAL(18,2) DEFAULT 0,
   cnf_destination       TEXT,
   total_amount_usd      DECIMAL(18,2),
@@ -991,6 +991,17 @@ Legacy rows imported from the .NET app keep their numbers (`QUOT-0000001`, `INV 
 - Can be manually toggled by warehouse_staff/manager (e.g. quality issue, recall)
 - Inactive batches excluded from batch assignment
 
+### 7.15 QT / PI Wizard (`forms/DocumentWizard.tsx`, also used by the edit pages)
+
+- Steps: `Customer → Products → Sections → Preview`. A "Print options" bar (Generic name · MFD · EXP) sits at the top
+  of the Products step.
+- MFD/EXP switched off → hidden in the line editor and **not required**; switched on → required MM/YYYY, EXP after MFD.
+  Rule lives in `checkLineDates` (`superRefine`) on both schemas; `clearHiddenLineDates` (transform) saves hidden
+  MFD/EXP as empty (the form keeps what was typed until save).
+- Freight section: one input "Air freight, handling & documentation charges (USD)" + C&F destination.
+- Customer step: "+ New customer" (and "No customers yet — add one" in the empty list) opens `CustomerFormSheet`
+  (`onSaved`) and selects the new customer; shown only with `manage_customers`, create mode only.
+
 ---
 
 ## 8. AUDIT LOGGING
@@ -1207,8 +1218,10 @@ export const ACTION_TYPES = {
 - QTY includes unit text ("984 Packs")
 - C&F destination varies per shipment (editable); shipping is always by air — no shipping-type field
 - Totals block (QT, PI, invoice — pages and PDFs; `TOTAL_LABELS` / `cnfTotalLabel` in `src/lib/constants.ts`):
-  `Sub Total` → `Air Freight, Handling & Documentation Charges` (freight + handling) → `Total C&F {destination} By Air`.
-  On a QT/PI with the freight section OFF only `Total` is shown
+  `Sub Total` → `Air Freight, Handling & Documentation Charges` (the single `air_freight` amount) → `Total C&F {destination} By Air`.
+  `total_cnf = goods + air_freight` (freight counts only when the section is on). On a QT/PI with the freight section OFF only `Total` is shown
+- Print options (`show_generic_name` / `show_mfd` / `show_exp`) hide those columns on QT/PI PDFs. Once batches are assigned
+  (PI after batch assignment, and the CI) Batch No., MFD and EXP come from the batch and always print; generic name still follows its toggle
 - Page numbering for multi-page invoices
 - E-signature image bottom-right on commercial invoices
 

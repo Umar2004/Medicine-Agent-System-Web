@@ -53,7 +53,7 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
 
   // Same totals as finalize: freight always counts on the CI, whatever the PI showed.
   const goodsCents = detail.items.reduce((sum, i) => sum + lineTotalCents(i.quantity, i.sellingPriceUsd), 0);
-  const totalCents = goodsCents + toCents(detail.airFreight) + toCents(detail.handlingDocumentation);
+  const totalCents = goodsCents + toCents(detail.airFreight);
 
   return documentPdfResponse(
     req,
@@ -95,7 +95,6 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
         })),
         showGenericName: detail.showGenericName,
         airFreight: detail.airFreight,
-        handlingDocumentation: detail.handlingDocumentation,
         totalAmountUsd: totalCents / 100,
         amountInWords: usdAmountInWords(totalCents),
         bank: detail.bank,

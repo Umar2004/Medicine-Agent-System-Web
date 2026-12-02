@@ -337,7 +337,6 @@ export interface OrderDetail {
   convertedFromQuotationId: string | null;
   sourceQuotation: { id: string; quotationNumber: string } | null;
   airFreight: number;
-  handlingDocumentation: number;
   totalCnf: number;
   cnfDestination: string | null;
   shippingType: string | null;
@@ -428,7 +427,6 @@ export interface QuotationItem {
 export interface QuotationDetail extends QuotationListItem {
   customer: DocumentCustomer;
   airFreight: number;
-  handlingDocumentation: number;
   cnfDestination: string | null;
   shippingType: string | null;
   marks: string | null;
@@ -539,8 +537,9 @@ export interface InvoiceDetail {
   /** Enforced sections still incomplete — issuing is blocked until this is empty. */
   missingEnforcedSections: { section: DocumentSection; field: string; label: string }[];
   status: InvoiceStatus;
+  /** From the source PI's print options. Batch no., MFD and EXP always print on the invoice. */
+  showGenericName: boolean;
   airFreight: number;
-  handlingDocumentation: number;
   totalCnf: number;
   totalAmountUsd: number;
   amountInWords: string | null;

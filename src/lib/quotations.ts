@@ -155,7 +155,6 @@ export async function getQuotationDetail(id: string, companyId: string | null) {
     showBankDetails: q.showBankDetails,
     showOtherDetails: q.showOtherDetails,
     airFreight: Number(q.airFreight),
-    handlingDocumentation: Number(q.handlingDocumentation),
     totalCnf: Number(q.totalCnf),
     cnfDestination: q.cnfDestination,
     shippingType: q.shippingType,
@@ -330,8 +329,7 @@ export async function convertQuotationToPI(
   const other = quotation.showOtherDetails;
   const itemsCents = items.reduce((s, i) => s + lineTotalCents(i.quantity, i.sellingPriceUsd), 0);
   const airFreight = freight ? quotation.airFreight : "0";
-  const handling = freight ? quotation.handlingDocumentation : "0";
-  const totalCnfCents = itemsCents + toCents(airFreight) + toCents(handling);
+  const totalCnfCents = itemsCents + toCents(airFreight);
 
   const orderNumber = await nextProformaNumber(tx, quotation.companyId, customer.code);
   const [order] = await tx
@@ -346,7 +344,6 @@ export async function convertQuotationToPI(
       showBankDetails: true,
       showOtherDetails: true,
       airFreight,
-      handlingDocumentation: handling,
       totalCnf: centsToDecimal(totalCnfCents),
       cnfDestination: freight ? quotation.cnfDestination : null,
       shippingType: SHIPPING_MODE,

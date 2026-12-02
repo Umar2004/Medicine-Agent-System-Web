@@ -23,6 +23,7 @@ export function EntityCombobox({
   placeholder = "Select…",
   searchPlaceholder = "Search…",
   emptyText = "No results.",
+  emptyAction,
   noneLabel,
   disabled,
   invalid,
@@ -34,6 +35,8 @@ export function EntityCombobox({
   placeholder?: string;
   searchPlaceholder?: string;
   emptyText?: string;
+  /** A link-style action shown after the empty text (closes the list first), e.g. "add one". */
+  emptyAction?: { label: string; onSelect: () => void };
   /** When set, an extra first option clears the selection. */
   noneLabel?: string;
   disabled?: boolean;
@@ -77,7 +80,24 @@ export function EntityCombobox({
         <Command>
           <CommandInput placeholder={searchPlaceholder} />
           <CommandList>
-            <CommandEmpty>{emptyText}</CommandEmpty>
+            <CommandEmpty>
+              {emptyText}
+              {emptyAction && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    className="font-medium text-primary underline-offset-4 hover:underline"
+                    onClick={() => {
+                      setOpen(false);
+                      emptyAction.onSelect();
+                    }}
+                  >
+                    {emptyAction.label}
+                  </button>
+                </>
+              )}
+            </CommandEmpty>
             <CommandGroup>
               {noneLabel && (
                 <CommandItem value="__none__" onSelect={() => pick("")}>

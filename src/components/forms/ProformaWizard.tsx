@@ -30,7 +30,6 @@ function toExisting(o: OrderDetail): ExistingDocument {
         sellingPriceUsd: i.sellingPriceUsd,
       })),
       airFreight: o.airFreight,
-      handlingDocumentation: o.handlingDocumentation,
       cnfDestination: o.cnfDestination ?? "",
       marks: o.marks ?? "",
       paymentTerms: o.paymentTerms ?? "",

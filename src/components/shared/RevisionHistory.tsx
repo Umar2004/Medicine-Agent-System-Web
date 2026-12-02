@@ -13,7 +13,14 @@ import type { RevisionSummary } from "@/types/entities";
 
 /** Shape of `document_revisions.snapshot` — the stored rows at that revision. */
 interface RevisionSnapshot {
-  document: { status: string; totalCnf: string; showFreight?: boolean; airFreight?: string; handlingDocumentation?: string };
+  document: {
+    status: string;
+    totalCnf: string;
+    showFreight?: boolean;
+    airFreight?: string;
+    /** Only in snapshots taken before migration 0008 folded it into airFreight. Not read — totalCnf already includes it. */
+    handlingDocumentation?: string;
+  };
   items: { id: string; productId: string; quantity: number; unit: string | null; sellingPriceUsd: string | null; totalUsd: string | null }[];
 }
 

@@ -171,7 +171,6 @@ export async function getOrderDetail(id: string, companyId: string | null) {
     convertedFromQuotationId: order.convertedFromQuotationId,
     sourceQuotation,
     airFreight: Number(order.airFreight),
-    handlingDocumentation: Number(order.handlingDocumentation),
     totalCnf: Number(order.totalCnf),
     cnfDestination: order.cnfDestination,
     shippingType: order.shippingType,

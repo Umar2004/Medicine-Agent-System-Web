@@ -374,8 +374,8 @@ export function QuotationDetail({ id }: { id: string }) {
                 <th className="py-2 pr-3 text-left font-medium">#</th>
                 <th className="py-2 pr-3 text-left font-medium">Product</th>
                 <th className="py-2 pr-3 text-left font-medium">MNF</th>
-                <th className="py-2 pr-3 text-left font-medium">MFD</th>
-                <th className="py-2 pr-3 text-left font-medium">EXP</th>
+                {q.showMfd && <th className="py-2 pr-3 text-left font-medium">MFD</th>}
+                {q.showExp && <th className="py-2 pr-3 text-left font-medium">EXP</th>}
                 <th className="py-2 pr-3 text-right font-medium">Qty</th>
                 <th className="py-2 pr-3 text-right font-medium">Unit price</th>
                 <th className="py-2 text-right font-medium">Total</th>
@@ -387,11 +387,13 @@ export function QuotationDetail({ id }: { id: string }) {
                   <td className="py-2 pr-3 font-mono text-xs text-text-muted">{i + 1}</td>
                   <td className="py-2 pr-3">
                     <div className="font-medium">{item.brandName}</div>
-                    {item.genericName && <div className="text-xs text-text-secondary">{item.genericName}</div>}
+                    {q.showGenericName && item.genericName && (
+                      <div className="text-xs text-text-secondary">{item.genericName}</div>
+                    )}
                   </td>
                   <td className="py-2 pr-3 text-text-secondary">{item.manufacturerName ?? "—"}</td>
-                  <td className="py-2 pr-3 font-mono text-xs">{monYY(item.mfd)}</td>
-                  <td className="py-2 pr-3 font-mono text-xs">{monYY(item.exp)}</td>
+                  {q.showMfd && <td className="py-2 pr-3 font-mono text-xs">{monYY(item.mfd)}</td>}
+                  {q.showExp && <td className="py-2 pr-3 font-mono text-xs">{monYY(item.exp)}</td>}
                   <td className="py-2 pr-3 text-right font-mono">
                     {item.quantity.toLocaleString()} {item.unit}
                   </td>
@@ -401,11 +403,13 @@ export function QuotationDetail({ id }: { id: string }) {
               ))}
             </tbody>
           </table>
-          <p className="mt-2 text-xs text-text-muted">MFD/EXP are indicative — the actual batches are assigned later.</p>
+          {(q.showMfd || q.showExp) && (
+            <p className="mt-2 text-xs text-text-muted">MFD/EXP are indicative — the actual batches are assigned later.</p>
+          )}
 
           <div className="mt-4 ml-auto max-w-sm space-y-1 rounded-lg border bg-muted/30 p-4 text-sm">
             <Row label={TOTAL_LABELS.subTotal} value={goods} />
-            {q.showFreight && <Row label={TOTAL_LABELS.charges} value={q.airFreight + q.handlingDocumentation} />}
+            {q.showFreight && <Row label={TOTAL_LABELS.charges} value={q.airFreight} />}
             <Row
               label={q.showFreight ? cnfTotalLabel(q.cnfDestination) : "Total"}
               value={q.totalCnf}

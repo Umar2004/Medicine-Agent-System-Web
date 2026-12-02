@@ -511,7 +511,9 @@ export function InvoiceDetail({ id }: { id: string }) {
                   <td className="py-2 pr-3 font-mono text-xs text-text-muted">{i + 1}</td>
                   <td className="py-2 pr-3">
                     <div className="font-medium">{item.brandName}</div>
-                    {item.genericName && <div className="text-xs text-text-secondary">{item.genericName}</div>}
+                    {inv.showGenericName && item.genericName && (
+                      <div className="text-xs text-text-secondary">{item.genericName}</div>
+                    )}
                   </td>
                   <td className="py-2 pr-3 text-text-secondary">{item.manufacturerName ?? "—"}</td>
                   <td className="py-2 pr-3 font-mono text-xs">{item.batchNumber ?? "—"}</td>
@@ -535,7 +537,7 @@ export function InvoiceDetail({ id }: { id: string }) {
             </p>
             <div className="w-full max-w-sm space-y-1 rounded-lg border bg-muted/30 p-4 text-sm">
               <TotalRow label={TOTAL_LABELS.subTotal} value={goods} />
-              <TotalRow label={TOTAL_LABELS.charges} value={inv.airFreight + inv.handlingDocumentation} />
+              <TotalRow label={TOTAL_LABELS.charges} value={inv.airFreight} />
               <TotalRow label={cnfTotalLabel(inv.cnfDestination)} value={inv.totalAmountUsd} strong />
             </div>
           </div>

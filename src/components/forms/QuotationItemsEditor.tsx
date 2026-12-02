@@ -40,7 +40,7 @@ const MAX_LINES = 200;
 /**
  * Product lines for a quotation or proforma invoice. Products are added from the search panel on
  * the right (a sheet on small screens); the line itself only edits MFD/EXP/qty/price
- * (the unit comes from the product).
+ * (the unit comes from the product). MFD/EXP/generic name follow the document's print options.
  * Batches are NOT chosen here — the warehouse assigns them on a confirmed PI (CLAUDE.md §7.2).
  */
 export function QuotationItemsEditor({
@@ -69,6 +69,9 @@ export function QuotationItemsEditor({
   const queryClient = useQueryClient();
   const { fields, append, remove } = useFieldArray({ control, name: "items" });
   const items = useWatch({ control, name: "items" });
+  // Print options (set on the Products step): a switched-off column is hidden here and not required.
+  const [showMfd, showExp, showGenericName] = useWatch({ control, name: ["showMfd", "showExp", "showGenericName"] });
+  const columnCount = 7 + Number(showMfd) + Number(showExp);
   const [sheetOpen, setSheetOpen] = useState(false);
   // "Last quoted …" hint per product, valid for one customer only.
   const [hints, setHints] = useState<{ customerId: string; byProduct: Record<string, string> }>({ customerId, byProduct: {} });
@@ -185,8 +188,8 @@ export function QuotationItemsEditor({
               <tr>
                 <th className="w-8 px-2 py-2 text-left font-medium">#</th>
                 <th className="px-2 py-2 text-left font-medium">Product</th>
-                <th className="w-[104px] px-2 py-2 text-left font-medium">MFD</th>
-                <th className="w-[104px] px-2 py-2 text-left font-medium">EXP</th>
+                {showMfd && <th className="w-[104px] px-2 py-2 text-left font-medium">MFD</th>}
+                {showExp && <th className="w-[104px] px-2 py-2 text-left font-medium">EXP</th>}
                 <th className="w-20 px-2 py-2 text-left font-medium">Qty</th>
                 <th className="w-20 px-2 py-2 text-left font-medium">Unit</th>
                 <th className="w-24 px-2 py-2 text-left font-medium">Price (USD)</th>
@@ -197,7 +200,7 @@ export function QuotationItemsEditor({
             <tbody>
               {fields.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="px-4 py-12 text-center text-sm text-text-secondary">
+                  <td colSpan={columnCount} className="px-4 py-12 text-center text-sm text-text-secondary">
                     <PackagePlus className="mx-auto mb-2 size-6 text-text-muted" />
                     No products yet. <span className="hidden lg:inline">Click a product in the list on the right to add it.</span>
                     <span className="lg:hidden">Use “Browse products” to add them.</span>
@@ -224,7 +227,9 @@ export function QuotationItemsEditor({
                       {line?.productId ? (
                         <div className="min-w-0 py-0.5">
                           <div className="font-medium">{product?.brandName ?? "Unknown product"}</div>
-                          {product?.genericName && <div className="text-xs text-text-secondary">{product.genericName}</div>}
+                          {showGenericName && product?.genericName && (
+                            <div className="text-xs text-text-secondary">{product.genericName}</div>
+                          )}
                           {hint && <div className="mt-0.5 text-[11px] leading-tight text-text-muted">{hint}</div>}
                         </div>
                       ) : (
@@ -234,26 +239,30 @@ export function QuotationItemsEditor({
                       )}
                       {err?.productId && <p className="mt-1 text-xs text-destructive">{err.productId.message}</p>}
                     </td>
-                    <td className="px-2 py-2">
-                      <Controller
-                        control={control}
-                        name={`items.${index}.mfd`}
-                        render={({ field: f }) => (
-                          <MonthYearInput id={`mfd-${index}`} value={f.value} onChange={f.onChange} onBlur={f.onBlur} invalid={!!err?.mfd} />
-                        )}
-                      />
-                      {err?.mfd && <p className="mt-1 text-xs text-destructive">{err.mfd.message}</p>}
-                    </td>
-                    <td className="px-2 py-2">
-                      <Controller
-                        control={control}
-                        name={`items.${index}.exp`}
-                        render={({ field: f }) => (
-                          <MonthYearInput id={`exp-${index}`} value={f.value} onChange={f.onChange} onBlur={f.onBlur} invalid={!!err?.exp} />
-                        )}
-                      />
-                      {err?.exp && <p className="mt-1 text-xs text-destructive">{err.exp.message}</p>}
-                    </td>
+                    {showMfd && (
+                      <td className="px-2 py-2">
+                        <Controller
+                          control={control}
+                          name={`items.${index}.mfd`}
+                          render={({ field: f }) => (
+                            <MonthYearInput id={`mfd-${index}`} value={f.value} onChange={f.onChange} onBlur={f.onBlur} invalid={!!err?.mfd} />
+                          )}
+                        />
+                        {err?.mfd && <p className="mt-1 text-xs text-destructive">{err.mfd.message}</p>}
+                      </td>
+                    )}
+                    {showExp && (
+                      <td className="px-2 py-2">
+                        <Controller
+                          control={control}
+                          name={`items.${index}.exp`}
+                          render={({ field: f }) => (
+                            <MonthYearInput id={`exp-${index}`} value={f.value} onChange={f.onChange} onBlur={f.onBlur} invalid={!!err?.exp} />
+                          )}
+                        />
+                        {err?.exp && <p className="mt-1 text-xs text-destructive">{err.exp.message}</p>}
+                      </td>
+                    )}
                     <td className="px-2 py-2">
                       <Input
                         type="number"
@@ -309,7 +318,7 @@ export function QuotationItemsEditor({
             </tbody>
             <tfoot className="sticky bottom-0 z-10 bg-muted">
               <tr className="border-t">
-                <td colSpan={7} className="px-2 py-2 text-right text-sm font-medium">
+                <td colSpan={columnCount - 2} className="px-2 py-2 text-right text-sm font-medium">
                   Sub Total
                 </td>
                 <td className="px-2 py-2 text-right font-mono font-semibold">{formatUsd(total / 100)}</td>

@@ -368,6 +368,9 @@ export function OrderDetail({ id }: { id: string }) {
   const groups = new Map<number, Order["items"]>();
   for (const item of o.items) groups.set(item.sortOrder, [...(groups.get(item.sortOrder) ?? []), item]);
   const hasBatches = o.items.some((i) => i.batchId);
+  // Once batches are assigned their MFD/EXP always show, whatever the print options say.
+  const showMfd = hasBatches || o.showMfd;
+  const showExp = hasBatches || o.showExp;
   // Sections a CI will have to complete. Once invoiced, the CI shows everything anyway.
   const beforeInvoice = ["draft", "sent", "negotiating", "confirmed", "batch_assigned"].includes(s);
 
@@ -512,8 +515,8 @@ export function OrderDetail({ id }: { id: string }) {
                 <th className="py-2 pr-3 text-left font-medium">#</th>
                 <th className="py-2 pr-3 text-left font-medium">Product</th>
                 <th className="py-2 pr-3 text-left font-medium">MNF</th>
-                <th className="py-2 pr-3 text-left font-medium">MFD</th>
-                <th className="py-2 pr-3 text-left font-medium">EXP</th>
+                {showMfd && <th className="py-2 pr-3 text-left font-medium">MFD</th>}
+                {showExp && <th className="py-2 pr-3 text-left font-medium">EXP</th>}
                 {hasBatches && <th className="py-2 pr-3 text-left font-medium">Batch</th>}
                 <th className="py-2 pr-3 text-right font-medium">Qty</th>
                 <th className="py-2 pr-3 text-right font-medium">Unit price</th>
@@ -529,13 +532,15 @@ export function OrderDetail({ id }: { id: string }) {
                       {li === 0 && (
                         <>
                           <div className="font-medium">{item.brandName}</div>
-                          {item.genericName && <div className="text-xs text-text-secondary">{item.genericName}</div>}
+                          {o.showGenericName && item.genericName && (
+                            <div className="text-xs text-text-secondary">{item.genericName}</div>
+                          )}
                         </>
                       )}
                     </td>
                     <td className="py-2 pr-3 text-text-secondary">{li === 0 ? (item.manufacturerName ?? "—") : ""}</td>
-                    <td className="py-2 pr-3 font-mono text-xs">{monYY(item.batchMfd ?? item.mfd)}</td>
-                    <td className="py-2 pr-3 font-mono text-xs">{monYY(item.batchExp ?? item.exp)}</td>
+                    {showMfd && <td className="py-2 pr-3 font-mono text-xs">{monYY(item.batchMfd ?? item.mfd)}</td>}
+                    {showExp && <td className="py-2 pr-3 font-mono text-xs">{monYY(item.batchExp ?? item.exp)}</td>}
                     {hasBatches && <td className="py-2 pr-3 font-mono text-xs">{item.batchNumber ?? "—"}</td>}
                     <td className="py-2 pr-3 text-right font-mono">
                       {item.quantity.toLocaleString()} {item.unit}
@@ -555,7 +560,7 @@ export function OrderDetail({ id }: { id: string }) {
 
           <div className="mt-4 ml-auto max-w-sm space-y-1 rounded-lg border bg-muted/30 p-4 text-sm">
             <Row label={TOTAL_LABELS.subTotal} value={goods} />
-            {o.showFreight && <Row label={TOTAL_LABELS.charges} value={o.airFreight + o.handlingDocumentation} />}
+            {o.showFreight && <Row label={TOTAL_LABELS.charges} value={o.airFreight} />}
             <Row
               label={o.showFreight ? cnfTotalLabel(o.cnfDestination) : "Total"}
               value={o.totalCnf}

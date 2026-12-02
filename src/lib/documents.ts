@@ -58,17 +58,12 @@ export async function assertDocumentRefs(
 }
 
 /**
- * Goods + C&F total. Freight and handling only count when the freight section is shown
- * (an absent toggle — old payloads — counts as shown). Hidden values are kept, not wiped,
- * so switching the section back on restores them.
+ * Goods + C&F total. Freight (one combined amount) only counts when the freight section is shown
+ * (an absent toggle — old payloads — counts as shown). The hidden value is kept, not wiped,
+ * so switching the section back on restores it.
  */
 export function documentTotals(input: DocumentInput): OrderTotals {
-  const freightOn = input.showFreight !== false;
-  return orderTotals(
-    input.items,
-    freightOn ? input.airFreight : 0,
-    freightOn ? input.handlingDocumentation : 0,
-  );
+  return orderTotals(input.items, input.showFreight !== false ? input.airFreight : 0);
 }
 
 /** Header columns shared by QT and PI create/update. Toggles are only written when provided. */
@@ -77,7 +72,6 @@ export function documentHeaderValues(input: DocumentInput) {
   return {
     customerId: input.customerId,
     airFreight: input.airFreight.toFixed(2),
-    handlingDocumentation: input.handlingDocumentation.toFixed(2),
     totalCnf: centsToDecimal(totalCnfCents),
     cnfDestination: emptyToNull(input.cnfDestination),
     shippingType: SHIPPING_MODE,

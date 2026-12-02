@@ -232,6 +232,8 @@ async function run(tx: Sql): Promise<void> {
     where q.id = m.id and m.id not in (select id from quote_map)
       and q.status <> 'converted' and q.converted_to_order_id is null`);
 
+  // Freight: the new app keeps ONE combined "air freight, handling & documentation" amount in
+  // air_freight (migration 0008); legacy freight + handling are summed into it, handling_documentation = 0.
   await step("quotations", tx`
     insert into app.quotations as tq (id, company_id, quotation_number, customer_id, status,
                                 show_freight, show_bank_details, show_other_details,
@@ -239,7 +241,7 @@ async function run(tx: Sql): Promise<void> {
                                 show_mfd, show_exp, show_generic_name, notes, bank_detail_id, created_at, is_deleted)
     select o.order_id, o.company_id, o.order_number, o.customer_id, qm.status,
            true, o.bank_details is not null and sb.id is not null, true,
-           o.air_freight, o.handling_documentation, o.total_cnf_nairobi, 'Nairobi',
+           coalesce(o.air_freight, 0) + coalesce(o.handling_documentation, 0), 0, o.total_cnf_nairobi, 'Nairobi',
            o.show_mfd, o.show_exp, o.show_generic_name, o.notes,
            case when o.bank_details is not null then sb.id end,
            coalesce(o.quotation_date, o.created_at, now()), false
@@ -282,7 +284,8 @@ async function run(tx: Sql): Promise<void> {
                             notes, bank_detail_id, created_at, is_deleted)
     select o.order_id, o.company_id, o.order_number,
            case when m.status = 'completed' then 'commercial_invoice' else 'proforma_invoice' end,
-           m.status, o.customer_id, o.air_freight, o.handling_documentation, o.total_cnf_nairobi, 'Nairobi',
+           m.status, o.customer_id, coalesce(o.air_freight, 0) + coalesce(o.handling_documentation, 0), 0,
+           o.total_cnf_nairobi, 'Nairobi',
            o.show_mfd, o.show_exp, o.show_generic_name, o.notes,
            case when o.bank_details is not null then sb.id end,
            coalesce(o.quotation_date, o.created_at, now()), false
@@ -327,7 +330,7 @@ async function run(tx: Sql): Promise<void> {
     select o.order_id, o.company_id, o.order_number,
            case when o.orphan_invoice then o.order_id else o.source_order_id end,
            case when o.status = 'cancelled' then 'cancelled' else 'issued' end,
-           o.air_freight, o.handling_documentation, o.total_cnf_nairobi, 'Nairobi',
+           coalesce(o.air_freight, 0) + coalesce(o.handling_documentation, 0), 0, o.total_cnf_nairobi, 'Nairobi',
            coalesce((select sum(round(i.quantity * coalesce(i.selling_price_lkr, 0), 2)) from public.order_items i
                      where i.order_id = o.order_id), 0) + o.air_freight + o.handling_documentation,
            coalesce(nullif(trim(c.business_name), ''), c.customer_name), c.address, c.country, c.contact_number, c.email,

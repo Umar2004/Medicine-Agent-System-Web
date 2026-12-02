@@ -36,6 +36,7 @@ export const orders = appSchema.table(
       .notNull()
       .references(() => customers.id),
     airFreight: money("air_freight").notNull().default("0"),
+    // Retired: folded into airFreight (one combined charges amount) by migration 0008. Not read or written; drop later.
     handlingDocumentation: money("handling_documentation").notNull().default("0"),
     totalCnf: money("total_cnf").notNull().default("0"),
     cnfDestination: text("cnf_destination"),

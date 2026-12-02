@@ -46,7 +46,6 @@ export interface CommercialInvoiceData {
     lineTotal: number;
   }[];
   airFreight: number;
-  handlingDocumentation: number;
   totalAmountUsd: number;
   amountInWords: string | null;
   showGenericName: boolean;
@@ -77,7 +76,7 @@ export function CommercialInvoice({
     else groups.push({ seq: groups.length + 1, items: [item] });
   }
   const goods = data.items.reduce((s, i) => s + i.lineTotal, 0);
-  const charges = data.airFreight + data.handlingDocumentation;
+  const charges = data.airFreight;
   const watermark =
     data.watermark ??
     (data.status === "draft"

@@ -2,12 +2,13 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, History, Loader2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, History, Loader2, Plus, Printer } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { Controller, useForm, useWatch, type FieldPath } from "react-hook-form";
 import { toast } from "sonner";
+import { CustomerFormSheet } from "@/components/forms/CustomerFormSheet";
 import { FormField } from "@/components/forms/FormField";
 import { QuotationItemsEditor } from "@/components/forms/QuotationItemsEditor";
 import { EntityCombobox } from "@/components/shared/EntityCombobox";
@@ -22,6 +23,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { SignaturePicker } from "@/components/forms/SignaturePicker";
 import { useCompany } from "@/hooks/use-company";
+import { usePermissions } from "@/hooks/use-permissions";
 import { showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
 import { formatUsd, monYY } from "@/lib/format";
@@ -68,9 +70,22 @@ const MODES = {
   },
 } as const;
 
-const STEPS = ["Customer", "Products", "Sections", "PDF options", "Preview"] as const;
+const STEPS = ["Customer", "Products", "Sections", "Preview"] as const;
+const STEP = {
+  customer: STEPS.indexOf("Customer"),
+  products: STEPS.indexOf("Products"),
+  sections: STEPS.indexOf("Sections"),
+  preview: STEPS.indexOf("Preview"),
+};
 
-const FREIGHT_FIELDS = ["airFreight", "handlingDocumentation", "cnfDestination"] as const;
+/** Print options at the top of the Products step — they also decide whether MFD/EXP are required. */
+const PRINT_OPTIONS = [
+  ["showGenericName", "Generic name"],
+  ["showMfd", "MFD"],
+  ["showExp", "EXP"],
+] as const;
+
+const FREIGHT_FIELDS = ["airFreight", "cnfDestination"] as const;
 const BANK_FIELDS = ["bankDetailId"] as const;
 const OTHER_FIELDS = ["paymentTerms", "marks", "notes"] as const;
 const SECTIONS = [
@@ -82,9 +97,8 @@ const SECTIONS = [
 /** Fields validated before leaving each step. */
 const STEP_FIELDS: FieldPath<DocumentFormValues>[][] = [
   ["customerId"],
-  ["items"],
+  ["showMfd", "showExp", "showGenericName", "items"],
   ["showFreight", "showBankDetails", "showOtherDetails", ...FREIGHT_FIELDS, ...BANK_FIELDS, ...OTHER_FIELDS],
-  ["showMfd", "showExp", "showGenericName"],
   [],
 ];
 
@@ -123,7 +137,6 @@ function blankValues(sectionsOn: boolean): DocumentFormValues {
     customerId: "",
     items: [],
     airFreight: 0,
-    handlingDocumentation: 0,
     cnfDestination: "",
     marks: "",
     paymentTerms: "",
@@ -167,6 +180,9 @@ export function DocumentWizard({ mode, existing }: { mode: DocumentMode; existin
   const router = useRouter();
   const queryClient = useQueryClient();
   const { companyId, isAllCompanies, currentCompany } = useCompany();
+  const { can } = usePermissions();
+  const canAddCustomer = !isEdit && can("manage_customers");
+  const [customerSheetOpen, setCustomerSheetOpen] = useState(false);
   const [step, setStep] = useState(0);
   const [furthest, setFurthest] = useState(isEdit ? STEPS.length - 1 : 0);
 
@@ -240,9 +256,7 @@ export function DocumentWizard({ mode, existing }: { mode: DocumentMode; existin
     0,
   );
   // Matches the API: freight only counts toward C&F while its section is on.
-  const freightCents = values.showFreight
-    ? toCents(Number(values.airFreight) || 0) + toCents(Number(values.handlingDocumentation) || 0)
-    : 0;
+  const freightCents = values.showFreight ? toCents(Number(values.airFreight) || 0) : 0;
   const cnfCents = goodsCents + freightCents;
 
   const save = useMutation({
@@ -278,8 +292,9 @@ export function DocumentWizard({ mode, existing }: { mode: DocumentMode; existin
       for (let s = step; s < target; s++) {
         const valid = await trigger(STEP_FIELDS[s]);
         if (!valid) {
-          if (s === STEPS.indexOf("Products") && getValues("items").length > 0) {
-            toast.error("Please fill in price, quantity, MFD and EXP for all products before proceeding.");
+          if (s === STEP.products && getValues("items").length > 0) {
+            const fields = ["price", "quantity", getValues("showMfd") && "MFD", getValues("showExp") && "EXP"].filter(Boolean);
+            toast.error(`Please fill in ${fields.join(", ")} for all products before proceeding.`);
           }
           // An error inside a switched-off section would be invisible — switch it back on.
           for (const { toggle, fields } of SECTIONS) {
@@ -292,6 +307,13 @@ export function DocumentWizard({ mode, existing }: { mode: DocumentMode; existin
     }
     setStep(target);
     setFurthest((f) => Math.max(f, target));
+  }
+
+  // A customer created from the Customer step is picked straight away (refetch first so the
+  // combobox and summary card know it); the number preview follows the new customerId.
+  async function onCustomerCreated(customer: Customer) {
+    await customers.refetch();
+    setValue("customerId", customer.id, { shouldDirty: true, shouldValidate: true });
   }
 
   if (isAllCompanies) {
@@ -383,9 +405,9 @@ export function DocumentWizard({ mode, existing }: { mode: DocumentMode; existin
         noValidate
       >
         {/* The products step has a sticky side panel, which overflow-hidden would break. */}
-        <Card className={cn(step === 1 && "overflow-visible")}>
+        <Card className={cn(step === STEP.products && "overflow-visible")}>
           <CardContent className="pt-6">
-            {step === 0 && (
+            {step === STEP.customer && (
               <div className="max-w-xl space-y-4">
                 <FormField
                   label="Customer"
@@ -394,23 +416,52 @@ export function DocumentWizard({ mode, existing }: { mode: DocumentMode; existin
                   hint={isEdit ? "The customer can't be changed — its code is part of the number." : undefined}
                   required
                 >
-                  <Controller
-                    control={control}
-                    name="customerId"
-                    render={({ field }) => (
-                      <EntityCombobox
-                        id="customerId"
-                        value={field.value}
-                        onChange={field.onChange}
-                        options={customerOptions}
-                        placeholder={customers.isLoading ? "Loading customers…" : "Select customer"}
-                        searchPlaceholder="Search customers…"
-                        emptyText="No customers. Add one on the Customers page."
-                        invalid={!!errors.customerId}
-                        disabled={isEdit}
+                  <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <Controller
+                        control={control}
+                        name="customerId"
+                        render={({ field }) => (
+                          <EntityCombobox
+                            id="customerId"
+                            value={field.value}
+                            onChange={field.onChange}
+                            options={customerOptions}
+                            placeholder={customers.isLoading ? "Loading customers…" : "Select customer"}
+                            searchPlaceholder="Search customers…"
+                            emptyText={
+                              customerOptions.length > 0
+                                ? "No matching customer."
+                                : canAddCustomer
+                                  ? "No customers yet —"
+                                  : "No customers yet. Add one on the Customers page."
+                            }
+                            emptyAction={
+                              canAddCustomer
+                                ? {
+                                    label: customerOptions.length > 0 ? "Add a new customer" : "add one",
+                                    onSelect: () => setCustomerSheetOpen(true),
+                                  }
+                                : undefined
+                            }
+                            invalid={!!errors.customerId}
+                            disabled={isEdit}
+                          />
+                        )}
                       />
+                    </div>
+                    {canAddCustomer && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="shrink-0 text-primary hover:text-primary"
+                        onClick={() => setCustomerSheetOpen(true)}
+                      >
+                        <Plus />
+                        New customer
+                      </Button>
                     )}
-                  />
+                  </div>
                 </FormField>
                 {selectedCustomer && (
                   <div className="rounded-lg border bg-muted/40 p-4 text-sm">
@@ -428,11 +479,37 @@ export function DocumentWizard({ mode, existing }: { mode: DocumentMode; existin
               </div>
             )}
 
-            {step === 1 && (
+            {step === STEP.products && (
               <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-muted px-4 py-2">
+                  <span className="flex items-center gap-1.5 text-sm text-text-secondary">
+                    <Printer className="size-4 text-text-muted" />
+                    Print options:
+                  </span>
+                  {PRINT_OPTIONS.map(([name, label]) => (
+                    <Controller
+                      key={name}
+                      control={control}
+                      name={name}
+                      render={({ field }) => (
+                        <div className="flex items-center gap-2">
+                          <Switch id={name} checked={field.value} onCheckedChange={field.onChange} />
+                          <Label htmlFor={name} className="text-sm font-normal text-text-secondary">
+                            {label}
+                          </Label>
+                        </div>
+                      )}
+                    />
+                  ))}
+                  <span className="text-xs text-text-muted">
+                    Columns switched off are neither printed nor required. Once batches are assigned, their MFD/EXP
+                    always print.
+                  </span>
+                </div>
                 <p className="text-sm text-text-secondary">
-                  Enter MFD/EXP as quoted to the customer. Batches are assigned later by the warehouse. Prices load from
-                  this customer&apos;s last quotation or proforma invoice when available.
+                  {values.showMfd || values.showExp ? "Enter MFD/EXP as quoted to the customer. " : ""}Batches are
+                  assigned later by the warehouse. Prices load from this customer&apos;s last quotation or proforma
+                  invoice when available.
                 </p>
                 <QuotationItemsEditor
                   control={control}
@@ -448,15 +525,19 @@ export function DocumentWizard({ mode, existing }: { mode: DocumentMode; existin
               </div>
             )}
 
-            {step === 2 && (
+            {step === STEP.sections && (
               <div className="max-w-3xl space-y-4">
                 <p className="text-sm text-text-secondary">{cfg.sectionsHint}</p>
                 {sectionToggle(
                   "showFreight",
                   "Freight & C&F",
-                  "Air freight, handling & documentation, C&F destination and shipping type.",
+                  "Air freight, handling & documentation charges and the C&F destination.",
                   <div className="grid gap-4 md:grid-cols-2">
-                    <FormField label="Air freight (USD)" htmlFor="airFreight" error={errors.airFreight?.message}>
+                    <FormField
+                      label="Air freight, handling & documentation charges (USD)"
+                      htmlFor="airFreight"
+                      error={errors.airFreight?.message}
+                    >
                       <Input
                         id="airFreight"
                         type="number"
@@ -464,20 +545,6 @@ export function DocumentWizard({ mode, existing }: { mode: DocumentMode; existin
                         step="0.01"
                         className="font-mono"
                         {...register("airFreight", { valueAsNumber: true })}
-                      />
-                    </FormField>
-                    <FormField
-                      label="Handling & documentation (USD)"
-                      htmlFor="handlingDocumentation"
-                      error={errors.handlingDocumentation?.message}
-                    >
-                      <Input
-                        id="handlingDocumentation"
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        className="font-mono"
-                        {...register("handlingDocumentation", { valueAsNumber: true })}
                       />
                     </FormField>
                     <FormField label="C&F destination" htmlFor="cnfDestination" error={errors.cnfDestination?.message}>
@@ -692,36 +759,7 @@ export function DocumentWizard({ mode, existing }: { mode: DocumentMode; existin
               </div>
             )}
 
-            {step === 3 && (
-              <div className="max-w-xl space-y-4">
-                {(
-                  [
-                    ["showGenericName", "Show generic name", "Print the generic name under each product."],
-                    ["showMfd", "Show MFD", "Print the manufacturing date column."],
-                    ["showExp", "Show EXP", "Print the expiry date column."],
-                  ] as const
-                ).map(([name, label, hint]) => (
-                  <Controller
-                    key={name}
-                    control={control}
-                    name={name}
-                    render={({ field }) => (
-                      <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
-                        <div>
-                          <Label htmlFor={name} className="text-[13px] font-medium">
-                            {label}
-                          </Label>
-                          <p className="text-xs text-text-muted">{hint}</p>
-                        </div>
-                        <Switch id={name} checked={field.value} onCheckedChange={field.onChange} />
-                      </div>
-                    )}
-                  />
-                ))}
-              </div>
-            )}
-
-            {step === 4 && (
+            {step === STEP.preview && (
               <div className="space-y-6">
                 <div className="grid gap-4 md:grid-cols-3">
                   <PreviewBlock title="Customer">
@@ -832,6 +870,14 @@ export function DocumentWizard({ mode, existing }: { mode: DocumentMode; existin
           )}
         </div>
       </form>
+
+      {canAddCustomer && (
+        <CustomerFormSheet
+          open={customerSheetOpen}
+          onOpenChange={setCustomerSheetOpen}
+          onSaved={(customer) => void onCustomerCreated(customer)}
+        />
+      )}
     </div>
   );
 }
@@ -907,7 +953,7 @@ function Totals({
     <div className={cn("rounded-lg border bg-muted/30 p-4 text-sm", className)}>
       {row(TOTAL_LABELS.subTotal, goodsCents / 100)}
       {values.showFreight &&
-        row(TOTAL_LABELS.charges, (Number(values.airFreight) || 0) + (Number(values.handlingDocumentation) || 0))}
+        row(TOTAL_LABELS.charges, Number(values.airFreight) || 0)}
       {row(
         values.showFreight ? cnfTotalLabel(values.cnfDestination) : "Total",
         cnfCents / 100,

@@ -33,10 +33,13 @@ export function CustomerFormSheet({
   open,
   onOpenChange,
   customer,
+  onSaved,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   customer?: Customer | null;
+  /** Called with the saved customer, e.g. so the QT/PI wizard can select one created inline. */
+  onSaved?: (customer: Customer) => void;
 }) {
   const isEdit = !!customer;
   const queryClient = useQueryClient();
@@ -67,6 +70,7 @@ export function CustomerFormSheet({
       }
       void queryClient.invalidateQueries({ queryKey: ["customers"] });
       onOpenChange(false);
+      onSaved?.(saved);
     },
     onError: (err) => {
       if (err instanceof ApiClientError && err.status === 409) showWarning(err.message, "Code already in use");

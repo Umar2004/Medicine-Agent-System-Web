@@ -33,7 +33,15 @@ export interface ProformaData {
     quantity: number;
     sellingPriceUsd: number;
     totalUsd: number;
+    /** PI with batches assigned: one row per batch; rows of one PI line share `line`. */
+    batchNumber?: string | null;
+    line?: number;
   }[];
+  /**
+   * PI after batch assignment: print Batch No. and the batch MFD/EXP on every row, whatever
+   * showMfd/showExp say (audit/09 §12.2). Generic name still follows its toggle.
+   */
+  showBatches?: boolean;
   showMfd: boolean;
   showExp: boolean;
   showGenericName: boolean;
@@ -42,7 +50,6 @@ export interface ProformaData {
   showBankDetails: boolean;
   showOtherDetails: boolean;
   airFreight: number;
-  handlingDocumentation: number;
   /** Already excludes freight when the freight section is off. */
   totalCnf: number;
   amountInWords: string;
@@ -69,9 +76,9 @@ const KINDS = {
 } as const;
 
 /**
- * A4 landscape price document shared by the Quotation and Proforma Invoice PDFs. No batch columns
- * (batches are assigned after the PI is confirmed). Sections the user switched off — freight & C&F,
- * bank details, notes & other details — are omitted, and freight is left out of the totals.
+ * A4 landscape price document shared by the Quotation and Proforma Invoice PDFs. Batch columns only
+ * appear on a PI whose batches are assigned (`showBatches`). Sections the user switched off — freight
+ * & C&F, bank details, notes & other details — are omitted, and freight is left out of the totals.
  */
 export function PriceDocument({
   kind,
@@ -84,11 +91,21 @@ export function PriceDocument({
 }) {
   const k = KINDS[kind];
   const goods = data.items.reduce((s, i) => s + i.totalUsd, 0);
-  const charges = data.airFreight + data.handlingDocumentation;
+  const charges = data.airFreight;
   const c = data.customer;
   const terms = data.showOtherDetails && (data.paymentTerms || data.marks);
   const showTermsBox = data.showFreight || terms;
   const notes = data.showOtherDetails && data.notes;
+  const batches = !!data.showBatches;
+  const showMfd = batches || data.showMfd;
+  const showExp = batches || data.showExp;
+  // Rows of one line (split across batches) share its number, printed on the first row only.
+  let seq = 0;
+  const rowNo = data.items.map((item, i) => {
+    const first = i === 0 || (item.line ?? i) !== (data.items[i - 1].line ?? i - 1);
+    if (first) seq++;
+    return first ? seq : null;
+  });
 
   return (
     <PdfDocument title={`${k.docTitle} ${data.orderNumber}`} watermark={data.status === "cancelled" ? "CANCELLED" : null}>
@@ -133,8 +150,9 @@ export function PriceDocument({
             <th>Unit</th>
             <th>Country</th>
             <th>MNF</th>
-            {data.showMfd && <th>MFD</th>}
-            {data.showExp && <th>EXP</th>}
+            {batches && <th>Batch No</th>}
+            {showMfd && <th>MFD</th>}
+            {showExp && <th>EXP</th>}
             <th className="num">Qty</th>
             <th className="num">Rate US$</th>
             <th className="num">Total US$</th>
@@ -143,16 +161,21 @@ export function PriceDocument({
         <tbody>
           {data.items.map((item, i) => (
             <tr key={i}>
-              <td className="center">{i + 1}</td>
+              <td className="center">{rowNo[i] ?? ""}</td>
               <td>
-                <strong>{item.brandName}</strong>
-                {data.showGenericName && item.genericName && <div className="generic">{item.genericName}</div>}
+                {rowNo[i] !== null && (
+                  <>
+                    <strong>{item.brandName}</strong>
+                    {data.showGenericName && item.genericName && <div className="generic">{item.genericName}</div>}
+                  </>
+                )}
               </td>
               <td className="nowrap">{item.unit ?? ""}</td>
               <td>{item.country ?? ""}</td>
               <td>{item.manufacturerName ?? ""}</td>
-              {data.showMfd && <td className="nowrap">{monYY(item.mfd)}</td>}
-              {data.showExp && <td className="nowrap">{monYY(item.exp)}</td>}
+              {batches && <td className="nowrap">{item.batchNumber ?? ""}</td>}
+              {showMfd && <td className="nowrap">{monYY(item.mfd)}</td>}
+              {showExp && <td className="nowrap">{monYY(item.exp)}</td>}
               <td className="num">
                 {item.quantity.toLocaleString("en-US")} {QTY_LABEL}
               </td>

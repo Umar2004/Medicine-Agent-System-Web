@@ -29,7 +29,6 @@ function toExisting(q: QuotationDetail): ExistingDocument {
         sellingPriceUsd: i.sellingPriceUsd,
       })),
       airFreight: q.airFreight,
-      handlingDocumentation: q.handlingDocumentation,
       cnfDestination: q.cnfDestination ?? "",
       marks: q.marks ?? "",
       paymentTerms: q.paymentTerms ?? "",

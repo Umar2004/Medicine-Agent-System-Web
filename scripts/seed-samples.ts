@@ -22,17 +22,16 @@ type Line = { productId: string; quantity: number; price: number; mfd?: string; 
 const cents = (n: number) => Math.round(n * 100);
 const dec = (c: number) => (c / 100).toFixed(2);
 
-function totals(lines: Line[], s: Sections, airFreight: number, handling: number) {
+function totals(lines: Line[], s: Sections, airFreight: number) {
   const goods = lines.reduce((t, l) => t + l.quantity * cents(l.price), 0);
-  return dec(goods + (s.showFreight ? cents(airFreight) + cents(handling) : 0));
+  return dec(goods + (s.showFreight ? cents(airFreight) : 0));
 }
 
 function header(s: Sections, lines: Line[], bankId: string) {
   return {
     ...s,
-    airFreight: "150.00",
-    handlingDocumentation: "45.00",
-    totalCnf: totals(lines, s, 150, 45),
+    airFreight: "195.00",
+    totalCnf: totals(lines, s, 195),
     cnfDestination: "Nairobi",
     shippingType: "By Air",
     bankDetailId: bankId,

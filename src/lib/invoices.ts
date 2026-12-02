@@ -162,7 +162,7 @@ export async function createInvoiceFromOrder(
     .orderBy(asc(orderItems.sortOrder), asc(orderItems.id));
 
   const itemsCents = lines.reduce((s, l) => s + lineTotalCents(l.quantity, l.sellingPriceUsd), 0);
-  const totalCents = itemsCents + toCents(order.airFreight) + toCents(order.handlingDocumentation);
+  const totalCents = itemsCents + toCents(order.airFreight);
 
   const invoiceNumber = await nextInvoiceNumber(tx, order.companyId, customer.code);
   const parties = await invoicePartiesForOrder(tx, order, customer);
@@ -174,7 +174,6 @@ export async function createInvoiceFromOrder(
       orderId: order.id,
       status: "draft",
       airFreight: order.airFreight,
-      handlingDocumentation: order.handlingDocumentation,
       totalCnf: centsToDecimal(totalCents),
       cnfDestination: order.cnfDestination,
       totalAmountUsd: centsToDecimal(totalCents),
@@ -253,7 +252,9 @@ export async function getInvoiceDetail(id: string, companyId: string | null) {
     )
     .limit(1);
   if (!row) return null;
-  const inv = row.invoice;
+  // handling_documentation is retired (folded into air_freight, migration 0008) — not returned.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { handlingDocumentation, ...inv } = row.invoice;
 
   const [[company], customer, bank, signature, items, creator, [packing]] = await Promise.all([
     db.select({ id: companies.id, name: companies.name }).from(companies).where(eq(companies.id, inv.companyId)),
@@ -319,7 +320,6 @@ export async function getInvoiceDetail(id: string, companyId: string | null) {
   return {
     ...inv,
     airFreight: Number(inv.airFreight),
-    handlingDocumentation: Number(inv.handlingDocumentation),
     totalCnf: Number(inv.totalCnf),
     totalAmountUsd: Number(inv.totalAmountUsd ?? 0),
     companyName: company?.name ?? "",

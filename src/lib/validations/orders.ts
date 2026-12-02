@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ORDER_DOCUMENT_TYPES, ORDER_STATUSES } from "../constants";
-import { documentFieldsSchema, sectionTogglesSchema } from "./quotations";
+import { checkLineDates, clearHiddenLineDates, documentFieldsSchema, sectionTogglesSchema } from "./quotations";
 import { optionalEmail, optionalText, optionalUuid } from "./common";
 
 /** Optional consignee / notify / ordering party + signature fields on the PI. */
@@ -26,7 +26,9 @@ export type PartyFieldsInput = z.infer<typeof partyFieldsSchema>;
 /** Create + update a proforma invoice directly (no quotation). Forms start with all sections ON. */
 export const createProformaSchema = documentFieldsSchema
   .extend(sectionTogglesSchema.shape)
-  .extend(partyFieldsSchema.shape);
+  .extend(partyFieldsSchema.shape)
+  .superRefine(checkLineDates)
+  .transform(clearHiddenLineDates);
 export type ProformaInput = z.infer<typeof createProformaSchema>;
 
 export const assignBatchesSchema = z.object({

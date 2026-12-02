@@ -21,14 +21,16 @@ export interface OrderTotals {
   totalCnfCents: number;
 }
 
-/** C&F total = goods + air freight + handling & documentation (matches the legacy system). */
+/**
+ * C&F total = goods + freight. `airFreight` is the single combined "air freight, handling &
+ * documentation" amount (the separate handling field was folded into it — migration 0008).
+ */
 export function orderTotals(
   items: { quantity: number; sellingPriceUsd: number | string | null }[],
   airFreight: number | string | null,
-  handlingDocumentation: number | string | null,
 ): OrderTotals {
   const itemsTotalCents = items.reduce((sum, i) => sum + lineTotalCents(i.quantity, i.sellingPriceUsd), 0);
-  return { itemsTotalCents, totalCnfCents: itemsTotalCents + toCents(airFreight) + toCents(handlingDocumentation) };
+  return { itemsTotalCents, totalCnfCents: itemsTotalCents + toCents(airFreight) };
 }
 
 export const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });

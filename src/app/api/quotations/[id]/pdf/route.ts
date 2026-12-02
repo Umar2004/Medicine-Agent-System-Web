@@ -50,7 +50,6 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
         showBankDetails: q.showBankDetails,
         showOtherDetails: q.showOtherDetails,
         airFreight: q.airFreight,
-        handlingDocumentation: q.handlingDocumentation,
         totalCnf: q.totalCnf, // already excludes freight when the section is off
         amountInWords: usdAmountInWords(toCents(q.totalCnf)),
         cnfDestination: q.cnfDestination,

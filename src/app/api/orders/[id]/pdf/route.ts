@@ -21,26 +21,34 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
   const order = await getOrderDetail(id, companyId);
   if (!order) throw errors.notFound("Order");
 
-  // The proforma shows the PI lines: re-join lines that were split across batches.
+  // Before batches: one row per PI line. After batch assignment the PI prints one row per batch
+  // with the batch's number and MFD/EXP (audit/09 §12.2); rows of a split line share its number.
+  const hasBatches = order.items.some((i) => i.batchId);
   const lines = new Map<number, ProformaData["items"][number]>();
+  const batchRows: ProformaData["items"] = [];
   for (const i of order.items) {
+    const row = {
+      brandName: i.brandName,
+      genericName: i.genericName,
+      manufacturerName: i.manufacturerName,
+      country: i.country,
+      unit: i.unit,
+      mfd: hasBatches ? (i.batchMfd ?? i.mfd) : i.mfd,
+      exp: hasBatches ? (i.batchExp ?? i.exp) : i.exp,
+      quantity: i.quantity,
+      sellingPriceUsd: i.sellingPriceUsd,
+      totalUsd: i.totalUsd,
+    };
+    if (hasBatches) {
+      batchRows.push({ ...row, batchNumber: i.batchNumber, line: i.sortOrder });
+      continue;
+    }
     const existing = lines.get(i.sortOrder);
     if (existing) {
       existing.quantity += i.quantity;
       existing.totalUsd += i.totalUsd;
     } else {
-      lines.set(i.sortOrder, {
-        brandName: i.brandName,
-        genericName: i.genericName,
-        manufacturerName: i.manufacturerName,
-        country: i.country,
-        unit: i.unit,
-        mfd: i.mfd,
-        exp: i.exp,
-        quantity: i.quantity,
-        sellingPriceUsd: i.sellingPriceUsd,
-        totalUsd: i.totalUsd,
-      });
+      lines.set(i.sortOrder, row);
     }
   }
 
@@ -54,7 +62,8 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
         status: order.status,
         createdAt: order.createdAt,
         customer: order.customer,
-        items: [...lines.values()],
+        items: hasBatches ? batchRows : [...lines.values()],
+        showBatches: hasBatches,
         showMfd: order.showMfd,
         showExp: order.showExp,
         showGenericName: order.showGenericName,
@@ -62,7 +71,6 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
         showBankDetails: order.showBankDetails,
         showOtherDetails: order.showOtherDetails,
         airFreight: order.airFreight,
-        handlingDocumentation: order.handlingDocumentation,
         totalCnf: order.totalCnf,
         amountInWords: usdAmountInWords(toCents(order.totalCnf)),
         cnfDestination: order.cnfDestination,

@@ -51,7 +51,6 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
         items: inv.items,
         showGenericName: inv.showGenericName,
         airFreight: inv.airFreight,
-        handlingDocumentation: inv.handlingDocumentation,
         totalAmountUsd: inv.totalAmountUsd,
         // Imported legacy invoices have no stored wording.
         amountInWords: inv.amountInWords ?? usdAmountInWords(toCents(inv.totalAmountUsd)),
