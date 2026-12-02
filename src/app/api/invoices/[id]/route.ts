@@ -10,6 +10,7 @@ import { getInvoiceDetail, INVOICE_READ_ROUTES } from "@/lib/invoices";
 import { requireAnyModule, requirePermission } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
 import { emptyToNull, invoiceUpdateSchema } from "@/lib/validations";
+import { canManageCosts } from "@/lib/line-costs";
 
 type Params = { id: string };
 
@@ -18,7 +19,7 @@ export const GET = handler<Params>(async (req, { params }) => {
   const user = await requireAuth(req);
   const companyId = await resolveCompany(req, user);
   await requireAnyModule(user, INVOICE_READ_ROUTES, { meta: getRequestMeta(req), companyId });
-  return ok(await invoiceResponse(id, companyId));
+  return ok(await invoiceResponse(id, companyId, { costs: await canManageCosts(user) }));
 });
 
 /**
@@ -55,7 +56,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
     if (!sig || sig.userId !== user.id) throw errors.badRequest("Pick one of your own signatures");
   }
 
-  const before = await getInvoiceDetail(id, companyId);
+  const before = await getInvoiceDetail(id, companyId, { costs: await canManageCosts(user) });
   await db.transaction(async (tx) => {
     const current = await lockInvoice(tx, id, companyId, ["draft"]);
     // Keep someone else's already-chosen signature unless it is being changed.
@@ -88,7 +89,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
       .where(eq(invoices.id, id));
   });
 
-  const after = await invoiceResponse(id, companyId);
+  const after = await invoiceResponse(id, companyId, { costs: await canManageCosts(user) });
   auditLog({
     user,
     companyId,

@@ -9,6 +9,7 @@ import { invoiceResponse, lockInvoice } from "@/lib/invoice-actions";
 import { requirePermission } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
 import { invoiceCancelSchema } from "@/lib/validations";
+import { canManageCosts } from "@/lib/line-costs";
 
 /**
  * Cancel (CLAUDE.md §7.5): the order returns to batch_assigned and is a proforma_invoice again;
@@ -51,5 +52,5 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
     newValue: { reason, orderId },
     meta,
   });
-  return ok(await invoiceResponse(id, companyId));
+  return ok(await invoiceResponse(id, companyId, { costs: await canManageCosts(user) }));
 });

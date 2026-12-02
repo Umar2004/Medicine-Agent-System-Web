@@ -18,6 +18,7 @@ import {
 import { requireAnyModule, requirePermission } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
 import { createProformaSchema } from "@/lib/validations";
+import { allowedLineCosts, canManageCosts } from "@/lib/line-costs";
 
 type Params = { id: string };
 
@@ -27,7 +28,7 @@ export const GET = handler<Params>(async (req, { params }) => {
   const companyId = await resolveCompany(req, user);
   await requireAnyModule(user, ORDER_READ_ROUTES, { meta: getRequestMeta(req), companyId });
 
-  const detail = await getOrderDetail(id, companyId);
+  const detail = await getOrderDetail(id, companyId, { costs: await canManageCosts(user) });
   if (!detail) throw errors.notFound("Order");
   return ok(detail);
 });
@@ -54,7 +55,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
 
   const input = await parseBody(req, createProformaSchema);
   await assertOrderRefs(companyId, input);
-  const before = await getOrderDetail(id, companyId);
+  const before = await getOrderDetail(id, companyId, { costs: await canManageCosts(user) });
 
   const revision = await db.transaction(async (tx) => {
     const order = await lockOrder(tx, id, companyId, ORDER_EDITABLE_STATUSES);
@@ -63,6 +64,8 @@ export const PUT = handler<Params>(async (req, { params }) => {
     }
     const next = AFTER_EDIT[order.status as OrderStatus]!;
     const oldItems = await tx.select().from(orderItems).where(eq(orderItems.orderId, id));
+    // Users without manage_cost_prices never see costs, so their save keeps the stored ones.
+    const items = await allowedLineCosts(user, input.items, oldItems);
     const revisionNumber = next.newRevision ? order.revisionNumber + 1 : order.revisionNumber;
 
     const voidConfirmation = order.status === "confirmed" ? { approvedBy: null, approvedAt: null } : {};
@@ -71,14 +74,14 @@ export const PUT = handler<Params>(async (req, { params }) => {
       .set({ ...orderHeaderValues(input), ...voidConfirmation, status: next.status, revisionNumber, updatedAt: new Date() })
       .where(eq(orders.id, id));
     await tx.delete(orderItems).where(eq(orderItems.orderId, id));
-    await insertOrderItems(tx, id, input.items);
+    await insertOrderItems(tx, id, items);
 
-    const summary = next.newRevision ? summarizeItemChanges(oldItems, input.items) : "Draft updated";
+    const summary = next.newRevision ? summarizeItemChanges(oldItems, items) : "Draft updated";
     await createRevisionSnapshot(tx, "proforma_invoice", id, user.id, summary);
     return next.newRevision ? { revisionNumber, summary } : null;
   });
 
-  const after = await getOrderDetail(id, companyId);
+  const after = await getOrderDetail(id, companyId, { costs: await canManageCosts(user) });
   auditLog({
     user,
     companyId,
@@ -114,7 +117,7 @@ export const DELETE = handler<Params>(async (req, { params }) => {
   const companyId = await requireCompany(req, user);
   await requirePermission(user, "manage_proforma_invoices", { meta, companyId });
 
-  const before = await getOrderDetail(id, companyId);
+  const before = await getOrderDetail(id, companyId, { costs: await canManageCosts(user) });
   const reopened = await db.transaction(async (tx) => {
     const order = await lockOrder(tx, id, companyId, ["draft"]);
     await tx.update(orders).set({ isDeleted: true, updatedAt: new Date() }).where(eq(orders.id, id));

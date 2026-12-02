@@ -6,6 +6,7 @@ import { ACTION_TYPES } from "@/lib/constants";
 import { orderActionContext } from "@/lib/order-actions";
 import { getQuotationDetail, lockQuotation } from "@/lib/quotations";
 import { rejectQuotationSchema } from "@/lib/validations";
+import { canManageCosts } from "@/lib/line-costs";
 
 /**
  * Customer declined, with a reason: sent/negotiating → rejected. A rejected quotation can be
@@ -39,5 +40,5 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
     newValue: { from: from.status, to: "rejected", reason },
     meta,
   });
-  return ok(await getQuotationDetail(id, companyId));
+  return ok(await getQuotationDetail(id, companyId, { costs: await canManageCosts(user) }));
 });

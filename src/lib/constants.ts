@@ -53,6 +53,7 @@ export const PERMISSION_KEYS = [
   "manage_packing_lists",
   "manage_proforma_invoices",
   "approve_proforma_invoices",
+  "manage_cost_prices",
 ] as const;
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
 
@@ -77,6 +78,10 @@ export const PERMISSION_LABELS: Record<PermissionKey, { label: string; hint: str
   manage_users: { label: "Manage users", hint: "Create users, reset passwords, deactivate" },
   view_audit_log: { label: "View audit log", hint: "See who did what" },
   manage_packing_lists: { label: "Manage packing lists", hint: "Create, edit and delete packing lists" },
+  manage_cost_prices: {
+    label: "Manage cost prices",
+    hint: "See and enter the internal LKR cost and wholesale/retail type on quotation and PI lines (never printed)",
+  },
 };
 
 /** Default role → permission mapping (CLAUDE.md §6). Owner bypasses all checks. */
@@ -93,8 +98,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<Role, "owner">, Permission
     "manage_suppliers",
     "view_reports",
     "manage_packing_lists",
+    "manage_cost_prices",
   ],
-  office_staff: ["manage_quotations", "manage_proforma_invoices", "manage_customers"],
+  office_staff: ["manage_quotations", "manage_proforma_invoices", "manage_customers", "manage_cost_prices"],
   warehouse_staff: [
     "approve_orders",
     "manage_products",
@@ -166,6 +172,13 @@ export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
 export const PRICE_TYPES = ["wholesale", "retail"] as const;
 export type PriceType = (typeof PRICE_TYPES)[number];
+
+/**
+ * Where a supplier price history row came from: written at batch assignment (Phase 5), entered by hand,
+ * or by the old batch form (cost was on the batch before Phase 2).
+ */
+export const SUPPLIER_PRICE_SOURCES = ["batch_assigned", "manual", "legacy_batch"] as const;
+export type SupplierPriceSource = (typeof SUPPLIER_PRICE_SOURCES)[number];
 
 export const ACTION_TYPES = {
   LOGIN: "Login",

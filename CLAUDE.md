@@ -418,8 +418,8 @@ CREATE TABLE product_batches (
   mfd                   TEXT,                   -- MM/YYYY (e.g. "09/2025")
   exp                   TEXT,                   -- MM/YYYY (e.g. "08/2028")
   stock_quantity        INTEGER NOT NULL CHECK(stock_quantity >= 0),
-  cost_price            DECIMAL(18,2),          -- LKR — what the company PAID
-  price_type            TEXT,                   -- 'wholesale' or 'retail'
+  cost_price            DECIMAL(18,2),          -- UNUSED since Phase 2 (cost lives on QT/PI lines); legacy values kept, read only by the inventory/expiry reports
+  price_type            TEXT,                   -- UNUSED since Phase 2 (see cost_price)
   is_active             BOOLEAN DEFAULT TRUE,
   created_at            TIMESTAMPTZ DEFAULT NOW(),
   updated_at            TIMESTAMPTZ DEFAULT NOW(),
@@ -476,7 +476,9 @@ CREATE TABLE supplier_price_history (
   price_lkr             DECIMAL(18,2),
   price_type            TEXT,
   recorded_at           TIMESTAMPTZ DEFAULT NOW(),
-  notes                 TEXT
+  notes                 TEXT,
+  source                TEXT,                     -- 'batch_assigned' | 'manual' | 'legacy_batch' (all pre-Phase-2 rows)
+  order_id              UUID REFERENCES orders(id) -- the PI the price came from (source = batch_assigned)
 );
 
 -- ===================== QUOTATIONS (QT) =====================
@@ -528,6 +530,8 @@ CREATE TABLE quotation_items (
   unit                  TEXT,
   selling_price_usd     DECIMAL(18,2),
   total_usd             DECIMAL(18,2),
+  cost_price_lkr        DECIMAL(18,2),     -- INTERNAL cost (manage_cost_prices only; never printed)
+  cost_price_type       TEXT,              -- 'wholesale' | 'retail'
   sort_order            INTEGER DEFAULT 0
   -- NO batch_id: quotations never touch inventory
 );
@@ -586,7 +590,9 @@ CREATE TABLE order_items (
   selling_price_usd     DECIMAL(18,2),     -- Per-customer price USD
   total_usd             DECIMAL(18,2),     -- qty × price
   batch_id              UUID REFERENCES product_batches(id),  -- NULL until batches are assigned
-  sort_order            INTEGER DEFAULT 0  -- a line split across batches keeps one sort_order
+  cost_price_lkr        DECIMAL(18,2),     -- INTERNAL cost (copied from the QT on convert; required on every line to confirm)
+  cost_price_type       TEXT,              -- 'wholesale' | 'retail' (required with the cost)
+  sort_order            INTEGER DEFAULT 0  -- a line split across batches keeps one sort_order (and its cost)
 );
 
 -- ===================== REVISIONS =====================
@@ -654,7 +660,8 @@ CREATE TABLE invoice_items (
   exp                   TEXT,
   quantity              INTEGER NOT NULL,
   unit                  TEXT,
-  supplier_price_lkr    DECIMAL(18,2),
+  supplier_price_lkr    DECIMAL(18,2),     -- the PI line's cost_price_lkr at finalize (legacy rows: the batch cost)
+  cost_price_type       TEXT,              -- the PI line's cost_price_type at finalize
   selling_price_usd     DECIMAL(18,2),
   line_total            DECIMAL(18,2),
   sort_order            INTEGER DEFAULT 0
@@ -768,7 +775,7 @@ const PERMISSION_KEYS = [
   'manage_invoices', 'manage_products', 'manage_batches', 'manage_customers',
   'manage_suppliers', 'manage_manufacturers', 'view_reports', 'manage_bank_details',
   'manage_users', 'view_audit_log', 'manage_packing_lists',
-  'manage_proforma_invoices', 'approve_proforma_invoices'
+  'manage_proforma_invoices', 'approve_proforma_invoices', 'manage_cost_prices'
 ] as const;
 ```
 
@@ -793,6 +800,7 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 | manage_users | ✓ | ✓ | | | | |
 | view_audit_log | ✓ | ✓ | | | | |
 | manage_packing_lists | ✓ | ✓ | ✓ | | ✓ | |
+| manage_cost_prices | ✓ | ✓ | ✓ | ✓ | | |
 
 **Notes on permission keys** — which key each pipeline action needs:
 
@@ -810,6 +818,10 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 | CI | packing list | `manage_packing_lists` |
 
 - `manage_*` keys control create/update/delete. **Read access** is granted by sidebar visibility — any role that can see a page can read its data.
+- `manage_cost_prices` — see and edit the internal cost (LKR + wholesale/retail) on QT/PI lines, the CI cost column,
+  costs in revision snapshots and `GET /api/products/[id]/last-cost`. Without it the API leaves the cost fields out
+  (`{ costs }` option on `getQuotationDetail` / `getOrderDetail` / `getInvoiceDetail`) and saves keep the stored costs
+  (`allowedLineCosts` in `src/lib/line-costs.ts`).
 - **Actions without a dedicated key:** companies & roles = owner only; signatures = any user (own signatures only); supplier price comparison = `manage_suppliers` or `view_reports`
 
 **2. Dashboard Module Permissions** (DB via `role_permissions` junction table):
@@ -840,17 +852,23 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 ### 7.1 Pricing Model
 
 ```
-Batch = COST only (what company paid)
-  └── ONE price: wholesale OR retail (LKR)
-  └── NO selling price on batch
+QT / PI Line Item = SELLING PRICE (what customer pays, USD) + INTERNAL COST (what we pay, LKR)
+  └── Selling price per customer, per product
+      └── Existing customer: auto-load last quoted price; new customer: starts at 0
+  └── Cost (LKR) + wholesale/retail on the same line (manage_cost_prices only, amber "Internal — not printed" strip)
+      └── Auto-filled from the product's newest QT/PI line cost in the company, else its newest supplier price
+      └── QT → PI copies it; batch split rows keep it; finalize copies it to invoice_items.supplier_price_lkr
+      └── Every PI line needs cost + type before the PI can be confirmed (server-enforced)
 
-Quotation Line Item = SELLING PRICE (what customer pays)
-  └── Per customer, per product (USD)
-  └── Existing customer: auto-load last quoted price
-  └── New customer: starts at 0, user enters manually
+Batch = stock only (no cost, no selling price). product_batches.cost_price/price_type are legacy, unused.
 
 NO customer-level pricing table exists.
 ```
+
+**Cost is never printed.** No QT/PI/CI/packing-list PDF or preview carries cost or supplier data: the builders in
+`src/lib/pdf-documents.ts` read documents with `costs: false` and map printed columns explicitly.
+`npm run check:pdf-leaks` (read-only) renders the latest documents' PDF HTML and fails on `LKR`, cost values,
+supplier names or `GRN-`.
 
 ### 7.2 Quotation → Proforma Invoice → Commercial Invoice Lifecycle
 
@@ -871,7 +889,7 @@ PROFORMA INVOICE (PI)       orders row, document_type = proforma_invoice — /or
   draft → sent → negotiating → confirmed → batch_assigned
   - Created from a QT conversion OR directly (some clients skip the quotation)
   - Optional sections (freight / bank / other details) default ON
-  - Confirm = the customer agreed to the terms (no stock movement)
+  - Confirm = the customer agreed to the terms (no stock movement); blocked until every line has its cost + type
   - Changes are made by editing directly: editing a sent PI creates a revision and moves it to negotiating; re-send it
   - Batch assignment happens here: confirmed → batch_assigned, stock deducted
   - Undo batches: stock restored, back to confirmed
@@ -1088,6 +1106,7 @@ export const ACTION_TYPES = {
 | GET | `/api/products/[id]/valid-batches` | Active in-stock non-expired |
 | GET | `/api/products/[id]/best-supplier-price` | Best supplier price |
 | GET | `/api/products/[id]/supplier-history` | Price history |
+| GET | `/api/products/[id]/last-cost` | Newest cost for this product in the company (QT/PI line, else supplier price) — `manage_cost_prices` |
 
 ### Batches (SHARED)
 | Method | Route | Description |
@@ -1224,6 +1243,7 @@ export const ACTION_TYPES = {
   (PI after batch assignment, and the CI) Batch No., MFD and EXP come from the batch and always print; generic name still follows its toggle
 - Page numbering for multi-page invoices
 - E-signature image bottom-right on commercial invoices
+- **Never cost or supplier data** (§7.1) — build PDF data in `src/lib/pdf-documents.ts` with explicit columns; run `npm run check:pdf-leaks`
 
 ---
 

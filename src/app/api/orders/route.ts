@@ -26,6 +26,7 @@ import {
 import { requireAnyModule, requirePermission } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
 import { createProformaSchema, ORDER_SORT_FIELDS, type OrderSortField } from "@/lib/validations";
+import { allowedLineCosts, canManageCosts } from "@/lib/line-costs";
 
 const sortColumns: Record<OrderSortField, AnyColumn | SQLWrapper> = {
   orderNumber: orders.orderNumber,
@@ -105,6 +106,7 @@ export const POST = handler(async (req) => {
   await requirePermission(user, "manage_proforma_invoices", { meta, companyId });
 
   const input = await parseBody(req, createProformaSchema);
+  const items = await allowedLineCosts(user, input.items);
   await assertOrderRefs(companyId, input);
   const [customer] = await db
     .select({ code: customers.code })
@@ -127,13 +129,13 @@ export const POST = handler(async (req) => {
           ...orderHeaderValues(input),
         })
         .returning({ id: orders.id });
-      await insertOrderItems(tx, row.id, input.items);
+      await insertOrderItems(tx, row.id, items);
       await createRevisionSnapshot(tx, "proforma_invoice", row.id, user.id, "Created");
       return row.id;
     }),
   );
 
-  const detail = await getOrderDetail(id, companyId);
+  const detail = await getOrderDetail(id, companyId, { costs: await canManageCosts(user) });
   auditLog({
     user,
     companyId,

@@ -1,7 +1,8 @@
 import { appSchema } from "./app-schema";
-import { boolean, index, numeric, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
-import { PRICE_TYPES } from "../../lib/constants";
+import { boolean, index, numeric, text, timestamp, unique, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { PRICE_TYPES, SUPPLIER_PRICE_SOURCES } from "../../lib/constants";
 import { companies } from "./companies";
+import { orders } from "./orders";
 import { products } from "./products";
 
 export const suppliers = appSchema.table(
@@ -48,6 +49,9 @@ export const supplierPriceHistory = appSchema.table(
     priceType: text("price_type", { enum: PRICE_TYPES }),
     recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
     notes: text("notes"),
+    /** 'batch_assigned' (from Phase 5) | 'manual' | 'legacy_batch' (written by the old batch form). */
+    source: text("source", { enum: SUPPLIER_PRICE_SOURCES }),
+    orderId: uuid("order_id").references((): AnyPgColumn => orders.id),
   },
   (t) => [
     index("supplier_price_history_product_idx").on(t.productId),

@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCompany } from "@/hooks/use-company";
+import { costLinesOf, InternalCostPanel } from "@/components/shared/InternalCostPanel";
 import { usePermissions } from "@/hooks/use-permissions";
 import { confirmAction, confirmDanger, promptReason, showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
@@ -416,6 +417,11 @@ export function QuotationDetail({ id }: { id: string }) {
               strong
             />
           </div>
+          {can("manage_cost_prices") && (
+            <div className="mt-4">
+              <InternalCostPanel lines={costLinesOf(q.items)} />
+            </div>
+          )}
         </CardContent>
       </Card>
 

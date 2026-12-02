@@ -10,7 +10,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
-import { ORDER_DOCUMENT_TYPES, ORDER_STATUSES } from "../../lib/constants";
+import { ORDER_DOCUMENT_TYPES, ORDER_STATUSES, PRICE_TYPES } from "../../lib/constants";
 import { companyBankDetails } from "./bank-details";
 import { productBatches } from "./batches";
 import { companies } from "./companies";
@@ -107,6 +107,9 @@ export const orderItems = appSchema.table(
     unit: text("unit"),
     sellingPriceUsd: money("selling_price_usd"),
     totalUsd: money("total_usd"),
+    // Internal cost (LKR) the company pays — entered on the line, never printed (audit/08 §6.7, §6.7a).
+    costPriceLkr: numeric("cost_price_lkr", { precision: 18, scale: 2 }),
+    costPriceType: text("cost_price_type", { enum: PRICE_TYPES }),
     batchId: uuid("batch_id").references(() => productBatches.id), // NULL at quotation stage
     sortOrder: integer("sort_order").notNull().default(0),
   },

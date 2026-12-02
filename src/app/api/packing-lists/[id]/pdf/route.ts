@@ -1,15 +1,11 @@
-import { eq } from "drizzle-orm";
-import { createElement } from "react";
-import { PackingList } from "@/components/pdf/PackingList";
-import { db, invoices } from "@/db";
 import { errors, handler, requireUuid } from "@/lib/api";
 import { requireAuth } from "@/lib/auth";
-import { getCompanyProfile } from "@/lib/company-profile";
 import { resolveCompany } from "@/lib/company-context";
-import { getPackingList, PACKING_READ_ROUTES } from "@/lib/packing-lists";
 import { documentPdfResponse } from "@/lib/pdf";
+import { packingListPdf } from "@/lib/pdf-documents";
 import { requireAnyModule } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
+import { PACKING_READ_ROUTES } from "@/lib/packing-lists";
 
 /** Packing List PDF (A4 portrait). `?download=1` saves instead of opening. */
 export const GET = handler<{ id: string }>(async (req, { params }) => {
@@ -18,38 +14,7 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
   const companyId = await resolveCompany(req, user);
   await requireAnyModule(user, PACKING_READ_ROUTES, { meta: getRequestMeta(req), companyId });
 
-  const pl = await getPackingList(id, companyId);
-  if (!pl) throw errors.notFound("Packing list");
-  const [[inv], company] = await Promise.all([
-    db
-      .select({
-        name: invoices.consigneeName,
-        address: invoices.consigneeAddress,
-        country: invoices.consigneeCountry,
-      })
-      .from(invoices)
-      .where(eq(invoices.id, pl.invoiceId)),
-    getCompanyProfile(pl.companyId),
-  ]);
-
-  return documentPdfResponse(
-    req,
-    createElement(PackingList, {
-      company,
-      data: {
-        invoiceNumber: pl.invoiceNumber,
-        shipmentReference: pl.shipmentReference,
-        date: pl.date,
-        consignee: [inv?.name ?? null, inv?.address ?? null, inv?.country ?? null],
-        totalCartons: pl.totalCartons,
-        containerInfo: pl.containerInfo,
-        grossWeightKg: pl.grossWeightKg,
-        netWeightKg: pl.netWeightKg,
-        cbm: pl.cbm,
-        marks: pl.marks,
-        items: pl.items,
-      },
-    }),
-    { footerLabel: `Packing list · Invoice ${pl.invoiceNumber} · ${company.name}`, filename: `PackingList-${pl.invoiceNumber}.pdf` },
-  );
+  const doc = await packingListPdf(id, companyId);
+  if (!doc) throw errors.notFound("Packing list");
+  return documentPdfResponse(req, doc.element, doc.options);
 });

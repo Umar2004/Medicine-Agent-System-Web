@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { db } from "@/db";
 import { likePattern } from "@/lib/api";
 import { resolveCompany } from "@/lib/company-context";
+import type { SupplierPriceSource } from "@/lib/constants";
 import type { SessionUser } from "@/lib/jwt";
 import { requireAnyPermission } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
@@ -111,11 +112,13 @@ export async function comparePrices(productId: string, companyId: string | null)
 export async function priceHistory(productId: string, companyId: string | null, limit: number, offset: number) {
   const rows = await rowsOf(sql`
     select h.id, h.price_lkr::float8 as price, h.price_type, h.recorded_at, h.notes,
+           h.source, h.order_id, o.order_number,
            s.name as supplier_name, s.is_deleted as supplier_deleted, c.name as company_name,
            count(*) over ()::int as total
     from app.supplier_price_history h
     join app.suppliers s on s.id = h.supplier_id
     join app.companies c on c.id = h.company_id
+    left join app.orders o on o.id = h.order_id
     where h.product_id = ${productId}::uuid and ${inCompany(companyId)}
     order by h.recorded_at desc, h.id desc
     limit ${limit} offset ${offset}`);
@@ -127,6 +130,9 @@ export async function priceHistory(productId: string, companyId: string | null, 
       priceType: r.price_type as string | null,
       recordedAt: new Date(String(r.recorded_at)).toISOString(),
       notes: r.notes as string | null,
+      source: (r.source as SupplierPriceSource | null) ?? null,
+      orderId: (r.order_id as string | null) ?? null,
+      orderNumber: (r.order_number as string | null) ?? null,
       supplierName: String(r.supplier_name),
       supplierDeleted: Boolean(r.supplier_deleted),
       companyName: String(r.company_name),

@@ -11,14 +11,11 @@ import { EntityCombobox } from "@/components/shared/EntityCombobox";
 import { FormSheet } from "@/components/shared/FormSheet";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { confirmAction, showError, showWarning } from "@/lib/alerts";
 import { api, ApiClientError, errorMessage } from "@/lib/api-client";
 import { batchSchema, type BatchInput } from "@/lib/validations/batches";
 import type { Batch, BatchDetail, Product, SupplierOption } from "@/types/entities";
-
-const NO_PRICE_TYPE = "__none__";
 
 function toFormValues(batch: Batch | null | undefined, productId?: string): BatchInput {
   return {
@@ -28,8 +25,6 @@ function toFormValues(batch: Batch | null | undefined, productId?: string): Batc
     exp: batch?.exp ?? "",
     stockQuantity: batch?.stockQuantity ?? 0,
     supplierId: batch?.supplierId ?? "",
-    costPrice: batch?.costPrice ?? null,
-    priceType: batch?.priceType ?? "",
     isActive: batch?.isActive ?? true,
   };
 }
@@ -229,40 +224,6 @@ export function BatchFormSheet({
           )}
         />
       </FormField>
-
-      <div className="grid grid-cols-2 gap-4">
-        <FormField label="Cost price (LKR)" htmlFor="costPrice" error={errors.costPrice?.message}>
-          <Input
-            id="costPrice"
-            type="number"
-            min={0}
-            step="0.01"
-            className="font-mono"
-            {...register("costPrice", { setValueAs: (v: unknown) => (v === "" || v === null ? null : Number(v)) })}
-          />
-        </FormField>
-        <FormField label="Price type" htmlFor="priceType" error={errors.priceType?.message}>
-          <Controller
-            control={control}
-            name="priceType"
-            render={({ field }) => (
-              <Select
-                value={field.value || NO_PRICE_TYPE}
-                onValueChange={(v) => field.onChange(v === NO_PRICE_TYPE ? "" : v)}
-              >
-                <SelectTrigger id="priceType" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_PRICE_TYPE}>— Not set —</SelectItem>
-                  <SelectItem value="wholesale">Wholesale</SelectItem>
-                  <SelectItem value="retail">Retail</SelectItem>
-                </SelectContent>
-              </Select>
-            )}
-          />
-        </FormField>
-      </div>
 
       <Controller
         control={control}

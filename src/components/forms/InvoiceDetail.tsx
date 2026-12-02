@@ -129,6 +129,8 @@ const PARTIES: { key: PartyKey; title: string; hint: string; fields: [keyof Invo
 export function InvoiceDetail({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const { can, canSee } = usePermissions();
+  // Internal line cost (from the PI line) — only with manage_cost_prices; the API omits it otherwise.
+  const canCost = can("manage_cost_prices");
   const { companyId, isAllCompanies, switchCompany } = useCompany();
 
   const query = useQuery({
@@ -498,9 +500,11 @@ export function InvoiceDetail({ id }: { id: string }) {
                 <th className="py-2 pr-3 text-left font-medium">MFD</th>
                 <th className="py-2 pr-3 text-left font-medium">EXP</th>
                 <th className="py-2 pr-3 text-right font-medium">Qty</th>
-                <th className="py-2 pr-3 text-right font-medium" title="Internal — not printed">
-                  Cost (LKR)
-                </th>
+                {canCost && (
+                  <th className="py-2 pr-3 text-right font-medium text-warning-text" title="Internal — not printed">
+                    Cost (LKR)
+                  </th>
+                )}
                 <th className="py-2 pr-3 text-right font-medium">Unit price</th>
                 <th className="py-2 text-right font-medium">Total</th>
               </tr>
@@ -522,9 +526,14 @@ export function InvoiceDetail({ id }: { id: string }) {
                   <td className="py-2 pr-3 text-right font-mono">
                     {item.quantity.toLocaleString()} {item.unit}
                   </td>
-                  <td className="py-2 pr-3 text-right font-mono text-text-muted">
-                    {item.supplierPriceLkr === null ? "—" : item.supplierPriceLkr.toLocaleString("en-LK", { minimumFractionDigits: 2 })}
-                  </td>
+                  {canCost && (
+                    <td className="py-2 pr-3 text-right font-mono text-text-muted">
+                      {item.costPriceLkr == null
+                        ? "—"
+                        : item.costPriceLkr.toLocaleString("en-LK", { minimumFractionDigits: 2 })}
+                      {item.costPriceType && <div className="text-[11px] capitalize">{item.costPriceType}</div>}
+                    </td>
+                  )}
                   <td className="py-2 pr-3 text-right font-mono">{formatUsd(item.sellingPriceUsd)}</td>
                   <td className="py-2 text-right font-mono">{formatUsd(item.lineTotal)}</td>
                 </tr>

@@ -6,6 +6,7 @@ import { ACTION_TYPES } from "@/lib/constants";
 import { orderActionContext } from "@/lib/order-actions";
 import { getOrderDetail, lockOrder, releaseBatches } from "@/lib/orders";
 import { requirePermission } from "@/lib/permissions";
+import { canManageCosts } from "@/lib/line-costs";
 
 /**
  * Cancel a PI from draft / sent / negotiating / confirmed / batch_assigned (CLAUDE.md §7.10).
@@ -45,5 +46,5 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
     newValue: released,
     meta,
   });
-  return ok(await getOrderDetail(id, companyId));
+  return ok(await getOrderDetail(id, companyId, { costs: await canManageCosts(user) }));
 });

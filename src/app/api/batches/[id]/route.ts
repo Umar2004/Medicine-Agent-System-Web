@@ -11,7 +11,6 @@ import {
   currentMonthIndex,
   deactivateExpiredBatches,
   findBatch,
-  recordSupplierPrice,
   supplierCompany,
 } from "@/lib/batches";
 import { ACTION_TYPES } from "@/lib/constants";
@@ -57,10 +56,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
   }
 
   const supplierId = emptyToNull(input.supplierId);
-  const supplierCompanyId = await supplierCompany(supplierId);
-  const priceType = input.priceType || null;
-  const priceChanged =
-    supplierId !== before.supplierId || input.costPrice !== before.costPrice || priceType !== before.priceType;
+  await supplierCompany(supplierId); // the supplier must exist
 
   await db.transaction(async (tx) => {
     await tx
@@ -72,22 +68,10 @@ export const PUT = handler<Params>(async (req, { params }) => {
         mfd: input.mfd,
         exp: input.exp,
         stockQuantity: input.stockQuantity,
-        costPrice: input.costPrice === null ? null : input.costPrice.toFixed(2),
-        priceType,
         isActive: input.isActive && !expired,
         updatedAt: new Date(),
       })
       .where(eq(productBatches.id, id));
-    if (priceChanged) {
-      await recordSupplierPrice(tx, {
-        supplierId,
-        supplierCompanyId,
-        productId: input.productId,
-        costPrice: input.costPrice,
-        priceType,
-        batchNumber: input.batchNumber,
-      });
-    }
   });
 
   const after = await findBatch(id);

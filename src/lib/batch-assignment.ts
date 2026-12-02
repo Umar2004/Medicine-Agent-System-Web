@@ -116,6 +116,9 @@ export async function applyBatchAssignment(
           unit: line.unit,
           sellingPriceUsd: line.sellingPriceUsd,
           totalUsd: centsToDecimal(lineTotalCents(p.quantity, line.sellingPriceUsd)),
+          // Every split row keeps the line's internal cost (audit/08 §6.3).
+          costPriceLkr: line.costPriceLkr,
+          costPriceType: line.costPriceType,
           batchId: p.batchId,
           sortOrder: line.sortOrder,
         })),

@@ -73,6 +73,12 @@ function deny(user: SessionUser, ctx: DenyContext, what: string): never {
   throw errors.forbidden();
 }
 
+/** Whether the user holds a FunctionKey permission (no audit entry) — for data that is shown or hidden, not denied. */
+export async function hasPermission(user: SessionUser, key: PermissionKey): Promise<boolean> {
+  if (user.role === "owner") return true;
+  return (await getPermissionKeys(user.role)).has(key);
+}
+
 /** Write access: owner always; others need the FunctionKey permission. */
 export async function requirePermission(user: SessionUser, key: PermissionKey, ctx: DenyContext): Promise<void> {
   if (user.role === "owner") return;

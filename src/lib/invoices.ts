@@ -18,6 +18,7 @@ import {
   type Transaction,
 } from "@/db";
 import { BUSINESS_TIMEZONE, SHIPPING_MODE, type SectionEnforcement } from "@/lib/constants";
+import { visibleItemCosts } from "@/lib/line-costs";
 import { centsToDecimal, lineTotalCents, toCents } from "@/lib/money";
 import { usdAmountInWords } from "@/lib/number-to-words";
 
@@ -153,7 +154,9 @@ export async function createInvoiceFromOrder(
       itemExp: orderItems.exp,
       batchMfd: productBatches.mfd,
       batchExp: productBatches.exp,
-      costPrice: productBatches.costPrice,
+      // The line's internal cost — not the batch's (cost moved from batches to QT/PI lines in Phase 2).
+      costPriceLkr: orderItems.costPriceLkr,
+      costPriceType: orderItems.costPriceType,
       sortOrder: orderItems.sortOrder,
     })
     .from(orderItems)
@@ -199,7 +202,8 @@ export async function createInvoiceFromOrder(
       exp: l.batchExp ?? l.itemExp,
       quantity: l.quantity,
       unit: l.unit,
-      supplierPriceLkr: l.costPrice,
+      supplierPriceLkr: l.costPriceLkr,
+      costPriceType: l.costPriceType,
       sellingPriceUsd: l.sellingPriceUsd,
       lineTotal: centsToDecimal(lineTotalCents(l.quantity, l.sellingPriceUsd)),
       sortOrder: index,
@@ -232,7 +236,8 @@ export function invoiceListQuery() {
     .leftJoin(customers, eq(customers.id, orders.customerId));
 }
 
-export async function getInvoiceDetail(id: string, companyId: string | null) {
+/** `costs`: whether the viewer may see the internal line costs (`manage_cost_prices`); PDF builders pass false. */
+export async function getInvoiceDetail(id: string, companyId: string | null, { costs }: { costs: boolean }) {
   const [row] = await db
     .select({
       invoice: invoices,
@@ -301,7 +306,8 @@ export async function getInvoiceDetail(id: string, companyId: string | null) {
         exp: invoiceItems.exp,
         quantity: invoiceItems.quantity,
         unit: invoiceItems.unit,
-        supplierPriceLkr: sql<number | null>`${invoiceItems.supplierPriceLkr}::float8`,
+        costPriceLkr: sql<number | null>`${invoiceItems.supplierPriceLkr}::float8`,
+        costPriceType: invoiceItems.costPriceType,
         sellingPriceUsd: sql<number>`${invoiceItems.sellingPriceUsd}::float8`,
         lineTotal: sql<number>`${invoiceItems.lineTotal}::float8`,
       })
@@ -331,7 +337,7 @@ export async function getInvoiceDetail(id: string, companyId: string | null) {
     customer,
     bank,
     signature,
-    items,
+    items: visibleItemCosts(items, costs),
     createdByName: creator?.fullName ?? null,
     showGenericName: row.showGenericName ?? true,
     showMfd: row.showMfd ?? true,

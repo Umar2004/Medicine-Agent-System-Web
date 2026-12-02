@@ -23,8 +23,8 @@ export async function lockInvoice(tx: Transaction, id: string, companyId: string
  * Invoice detail with a short-lived URL for the signature image, plus the enforced sections
  * (ones the source PI had OFF) that are still incomplete — these block issuing.
  */
-export async function invoiceResponse(id: string, companyId: string | null) {
-  const detail = await getInvoiceDetail(id, companyId);
+export async function invoiceResponse(id: string, companyId: string | null, { costs }: { costs: boolean }) {
+  const detail = await getInvoiceDetail(id, companyId, { costs });
   if (!detail) throw errors.notFound("Invoice");
   const signatureUrl = detail.signature ? await signedUrl(detail.signature.imageUrl).catch(() => null) : null;
   return {

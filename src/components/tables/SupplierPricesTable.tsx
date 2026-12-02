@@ -3,6 +3,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, Trophy } from "lucide-react";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { DataTable } from "@/components/shared/DataTable";
 import { ErrorState } from "@/components/shared/ErrorState";
@@ -15,8 +16,15 @@ import { usePermissions } from "@/hooks/use-permissions";
 import { useServerTable } from "@/hooks/use-server-table";
 import { api } from "@/lib/api-client";
 import { formatDate, formatDateTime, formatLkr } from "@/lib/format";
+import type { SupplierPriceSource } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import type { SupplierPriceComparison, SupplierPriceRecord, SupplierPriceSummary } from "@/types/entities";
+
+const SOURCE_LABELS: Record<SupplierPriceSource, string> = {
+  batch_assigned: "Batch assigned",
+  manual: "Manual",
+  legacy_batch: "Legacy",
+};
 
 const muted = <span className="text-text-muted">—</span>;
 
@@ -117,6 +125,7 @@ function PriceDetail({ product, companyKey }: { product: SupplierPriceSummary; c
                   <th className="px-3 py-1.5 text-left font-medium">Date</th>
                   <th className="px-3 py-1.5 text-left font-medium">Supplier</th>
                   <th className="px-3 py-1.5 text-left font-medium">Type</th>
+                  <th className="px-3 py-1.5 text-left font-medium">Source</th>
                   <th className="px-3 py-1.5 text-right font-medium">Price</th>
                 </tr>
               </thead>
@@ -130,6 +139,21 @@ function PriceDetail({ product, companyKey }: { product: SupplierPriceSummary; c
                       {h.notes && <div className="text-xs text-text-muted">{h.notes}</div>}
                     </td>
                     <td className="px-3 py-1.5 text-text-secondary">{typeLabel(h.priceType)}</td>
+                    <td className="px-3 py-1.5 text-xs whitespace-nowrap">
+                      <span
+                        className={cn(
+                          "rounded-full px-2 py-0.5",
+                          h.source === "batch_assigned" ? "bg-primary-light text-primary" : "bg-muted text-text-secondary",
+                        )}
+                      >
+                        {SOURCE_LABELS[h.source ?? "legacy_batch"]}
+                      </span>
+                      {h.orderId && h.orderNumber && (
+                        <Link href={`/orders/${h.orderId}`} className="ml-1.5 font-mono text-primary hover:underline">
+                          {h.orderNumber}
+                        </Link>
+                      )}
+                    </td>
                     <td className="px-3 py-1.5 text-right font-mono whitespace-nowrap">{formatLkr(h.priceLkr)}</td>
                   </tr>
                 ))}

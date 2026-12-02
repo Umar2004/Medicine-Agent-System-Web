@@ -3,6 +3,7 @@ import { auditLog } from "@/lib/audit";
 import { ACTION_TYPES } from "@/lib/constants";
 import { orderActionContext } from "@/lib/order-actions";
 import { getOrderDetail, transitionOrder } from "@/lib/orders";
+import { canManageCosts } from "@/lib/line-costs";
 
 /** PI sent to the customer: draft → sent (also re-sends a revised negotiating PI). Replaces "mark as sent". */
 export const POST = handler<{ id: string }>(async (req, { params }) => {
@@ -27,5 +28,5 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
     newValue: { from: prev.from, revisionNumber: prev.revisionNumber },
     meta,
   });
-  return ok(await getOrderDetail(id, companyId));
+  return ok(await getOrderDetail(id, companyId, { costs: await canManageCosts(user) }));
 });

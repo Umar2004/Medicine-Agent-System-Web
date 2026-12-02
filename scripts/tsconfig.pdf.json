@@ -1,0 +1,5 @@
+// tsx scripts that render the PDF templates need a real JSX transform (the app's tsconfig uses jsx: preserve for Next).
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "jsx": "react-jsx" }
+}

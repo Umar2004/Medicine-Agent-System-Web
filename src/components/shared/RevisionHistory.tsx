@@ -6,7 +6,7 @@ import { useState } from "react";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api-client";
-import { formatDateTime, formatUsd } from "@/lib/format";
+import { formatDateTime, formatLkr, formatUsd } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { RevisionDocumentType } from "@/lib/constants";
 import type { RevisionSummary } from "@/types/entities";
@@ -21,7 +21,17 @@ interface RevisionSnapshot {
     /** Only in snapshots taken before migration 0008 folded it into airFreight. Not read — totalCnf already includes it. */
     handlingDocumentation?: string;
   };
-  items: { id: string; productId: string; quantity: number; unit: string | null; sellingPriceUsd: string | null; totalUsd: string | null }[];
+  items: {
+    id: string;
+    productId: string;
+    quantity: number;
+    unit: string | null;
+    sellingPriceUsd: string | null;
+    totalUsd: string | null;
+    /** Phase 2+, and only for viewers with manage_cost_prices (the API removes the keys otherwise). */
+    costPriceLkr?: string | null;
+    costPriceType?: string | null;
+  }[];
 }
 
 interface RevisionDetail extends RevisionSummary {
@@ -103,6 +113,8 @@ function RevisionLines({ id }: { id: string }) {
 
   const { snapshot, productNames } = detail.data;
   const { document, items } = snapshot;
+  // Internal cost column: only when this viewer was sent costs and the revision has them.
+  const showCost = items.some((it) => "costPriceLkr" in it);
   return (
     <div className="overflow-x-auto px-10 pb-3">
       <table className="w-full min-w-[480px] text-xs">
@@ -111,6 +123,7 @@ function RevisionLines({ id }: { id: string }) {
             <th className="py-1 pr-3 text-left font-medium">Product</th>
             <th className="py-1 pr-3 text-right font-medium">Qty</th>
             <th className="py-1 pr-3 text-right font-medium">Unit price</th>
+            {showCost && <th className="py-1 pr-3 text-right font-medium text-warning-text">Cost (LKR)</th>}
             <th className="py-1 text-right font-medium">Total</th>
           </tr>
         </thead>
@@ -122,13 +135,19 @@ function RevisionLines({ id }: { id: string }) {
                 {it.quantity.toLocaleString()} {it.unit}
               </td>
               <td className="py-1 pr-3 text-right font-mono">{formatUsd(it.sellingPriceUsd)}</td>
+              {showCost && (
+                <td className="py-1 pr-3 text-right font-mono text-text-secondary">
+                  {it.costPriceLkr == null ? "—" : formatLkr(Number(it.costPriceLkr))}
+                  {it.costPriceType && <span className="ml-1 capitalize">· {it.costPriceType}</span>}
+                </td>
+              )}
               <td className="py-1 text-right font-mono">{formatUsd(it.totalUsd)}</td>
             </tr>
           ))}
         </tbody>
         <tfoot>
           <tr className="border-t font-medium">
-            <td colSpan={3} className="py-1 pr-3 text-right">
+            <td colSpan={showCost ? 4 : 3} className="py-1 pr-3 text-right">
               {document.showFreight === false ? "Total" : "Total C&F"} · status {document.status.replace("_", " ")}
             </td>
             <td className="py-1 text-right font-mono">{formatUsd(document.totalCnf)}</td>

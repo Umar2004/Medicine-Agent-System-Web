@@ -2,6 +2,7 @@ import { errors, handler, ok, requireUuid } from "@/lib/api";
 import { requireAuth } from "@/lib/auth";
 import { resolveCompany } from "@/lib/company-context";
 import { documentCompany, getRevision } from "@/lib/documents";
+import { canManageCosts, snapshotWithVisibleCosts } from "@/lib/line-costs";
 import { requireAnyModule } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
 import { REVISION_READ_ROUTES } from "@/lib/revisions";
@@ -18,5 +19,5 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
     throw errors.notFound("Revision");
   }
   await requireAnyModule(user, REVISION_READ_ROUTES[revision.documentType], { meta: getRequestMeta(req), companyId });
-  return ok(revision);
+  return ok(snapshotWithVisibleCosts(revision, await canManageCosts(user)));
 });

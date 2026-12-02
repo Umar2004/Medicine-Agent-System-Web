@@ -46,14 +46,15 @@ export async function htmlToPdf(html: string, options: PdfOptions = {}): Promise
   }
 }
 
-async function toHtml(element: ReactElement): Promise<string> {
+/** The HTML Puppeteer prints — also what `npm run check:pdf-leaks` scans. */
+export async function pdfHtml(element: ReactElement): Promise<string> {
   const { renderToStaticMarkup } = await import("react-dom/server");
   return `<!DOCTYPE html>${renderToStaticMarkup(element)}`;
 }
 
 /** React template → static HTML → PDF. */
 export async function renderPdf(element: ReactElement, options: PdfOptions = {}): Promise<Uint8Array> {
-  return htmlToPdf(await toHtml(element), options);
+  return htmlToPdf(await pdfHtml(element), options);
 }
 
 /** `?download=1` → attachment, otherwise open inline in the browser tab. */
@@ -124,7 +125,7 @@ export async function documentPdfResponse(
   options: PdfOptions & { filename: string },
 ): Promise<Response> {
   const t0 = performance.now();
-  const html = await toHtml(element);
+  const html = await pdfHtml(element);
   const key = createHash("sha256")
     .update(JSON.stringify({ landscape: !!options.landscape, footer: options.footerLabel ?? "" }))
     .update(html)

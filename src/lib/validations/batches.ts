@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { PRICE_TYPES } from "../constants";
 import { optionalUuid } from "./common";
 
 export const MONTH_YEAR_RE = /^(0[1-9]|1[0-2])\/\d{4}$/;
@@ -24,13 +23,8 @@ export const batchSchema = z
       .int("Must be a whole number")
       .min(0, "Cannot be negative")
       .max(100_000_000),
+    // Cost and price type are no longer on batches (Phase 2): the cost is entered on QT/PI lines.
     supplierId: optionalUuid("Select a valid supplier"),
-    costPrice: z
-      .number({ error: "Enter a price" })
-      .min(0, "Cannot be negative")
-      .max(1_000_000_000)
-      .nullable(),
-    priceType: z.union([z.literal(""), z.enum(PRICE_TYPES)]),
     isActive: z.boolean(),
   })
   .refine((v) => !MONTH_YEAR_RE.test(v.mfd) || !MONTH_YEAR_RE.test(v.exp) || monthIndex(v.exp) > monthIndex(v.mfd), {
@@ -57,7 +51,6 @@ export const BATCH_SORT_FIELDS = [
   "productName",
   "exp",
   "stockQuantity",
-  "costPrice",
   "supplierName",
   "createdAt",
 ] as const;

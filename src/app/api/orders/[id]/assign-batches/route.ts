@@ -7,6 +7,7 @@ import { ACTION_TYPES } from "@/lib/constants";
 import { orderActionContext } from "@/lib/order-actions";
 import { getOrderDetail } from "@/lib/orders";
 import { assignBatchesSchema } from "@/lib/validations";
+import { canManageCosts } from "@/lib/line-costs";
 
 /**
  * Warehouse assigns batches to a confirmed PI (CLAUDE.md §7.2 step 4, §7.8):
@@ -52,5 +53,5 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
     newValue: restored.length ? { edited: true, restored, deducted } : { deducted },
     meta,
   });
-  return ok({ ...(await getOrderDetail(id, companyId)), lowStock });
+  return ok({ ...(await getOrderDetail(id, companyId, { costs: await canManageCosts(user) })), lowStock });
 });

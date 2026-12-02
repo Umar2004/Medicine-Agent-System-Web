@@ -269,6 +269,7 @@ export function DocumentWizard({ mode, existing }: { mode: DocumentMode; existin
       toast.success(isEdit ? `${number} updated` : `${cfg.title} ${number} created`);
       void queryClient.invalidateQueries({ queryKey: [cfg.queryKey] });
       void queryClient.invalidateQueries({ queryKey: ["last-price"] });
+      void queryClient.invalidateQueries({ queryKey: ["last-cost"] });
       void queryClient.invalidateQueries({ queryKey: ["revisions"] });
       router.push(cfg.href(saved.id));
     },

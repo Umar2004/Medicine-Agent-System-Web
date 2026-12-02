@@ -27,6 +27,7 @@ import {
 } from "@/lib/documents";
 import { centsToDecimal, lineTotalCents } from "@/lib/money";
 import { lastQuotedPrice } from "@/lib/quotations";
+import { lineCostValues, visibleItemCosts } from "@/lib/line-costs";
 import { emptyToNull, type DocumentInput } from "@/lib/validations";
 import type { PartyFieldsInput } from "@/lib/validations/orders";
 
@@ -82,7 +83,11 @@ export function orderListQuery() {
 }
 
 /** Full order for the view/edit pages. companyId=null → any company (owner "All companies"). */
-export async function getOrderDetail(id: string, companyId: string | null) {
+/**
+ * `costs`: whether the viewer may see the internal line costs (`manage_cost_prices`). Required so every
+ * caller decides; PDF builders pass false.
+ */
+export async function getOrderDetail(id: string, companyId: string | null, { costs }: { costs: boolean }) {
   const [order] = await db
     .select()
     .from(orders)
@@ -115,6 +120,8 @@ export async function getOrderDetail(id: string, companyId: string | null) {
         unit: orderItems.unit,
         sellingPriceUsd: sql<number>`${orderItems.sellingPriceUsd}::float8`,
         totalUsd: sql<number>`${orderItems.totalUsd}::float8`,
+        costPriceLkr: sql<number | null>`${orderItems.costPriceLkr}::float8`,
+        costPriceType: orderItems.costPriceType,
         batchId: orderItems.batchId,
         batchNumber: productBatches.batchNumber,
         batchMfd: productBatches.mfd,
@@ -208,7 +215,7 @@ export async function getOrderDetail(id: string, companyId: string | null) {
     orderingPhone: order.orderingPhone,
     signatureId: order.signatureId,
     signature,
-    items,
+    items: visibleItemCosts(items, costs),
     invoices: invoiceRows,
     activeInvoice: invoiceRows.find((i) => i.status !== "cancelled") ?? null,
   };
@@ -303,6 +310,7 @@ export async function insertOrderItems(tx: Transaction, orderId: string, items: 
       unit: emptyToNull(item.unit),
       sellingPriceUsd: item.sellingPriceUsd.toFixed(2),
       totalUsd: centsToDecimal(lineTotalCents(item.quantity, item.sellingPriceUsd)),
+      ...lineCostValues(item),
       batchId: null,
       sortOrder: index,
     })),

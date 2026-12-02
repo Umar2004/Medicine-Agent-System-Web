@@ -132,9 +132,9 @@ async function run(tx: Sql): Promise<void> {
       is_deleted = excluded.is_deleted, updated_at = now()`);
 
   await step("supplier_price_history", tx`
-    insert into app.supplier_price_history (id, supplier_id, product_id, company_id, price_lkr, recorded_at, notes)
+    insert into app.supplier_price_history (id, supplier_id, product_id, company_id, price_lkr, recorded_at, notes, source)
     select h.history_id, h.supplier_id, h.product_id, s.company_id, h.price, coalesce(h.effective_date, now()),
-           case when coalesce(h.currency, 'LKR') <> 'LKR' then 'Currency: ' || h.currency end
+           case when coalesce(h.currency, 'LKR') <> 'LKR' then 'Currency: ' || h.currency end, 'legacy_batch'
     from public.supplier_price_history h
     join app.suppliers s on s.id = h.supplier_id
     join app.products p on p.id = h.product_id

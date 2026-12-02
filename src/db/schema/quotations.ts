@@ -10,7 +10,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
-import { QUOTATION_STATUSES } from "../../lib/constants";
+import { PRICE_TYPES, QUOTATION_STATUSES } from "../../lib/constants";
 import { companyBankDetails } from "./bank-details";
 import { companies } from "./companies";
 import { customers } from "./customers";
@@ -102,6 +102,9 @@ export const quotationItems = appSchema.table(
     unit: text("unit"),
     sellingPriceUsd: money("selling_price_usd"),
     totalUsd: money("total_usd"),
+    // Internal cost (LKR) the company pays — entered on the line, never printed (audit/08 §6.7, §6.7a).
+    costPriceLkr: numeric("cost_price_lkr", { precision: 18, scale: 2 }),
+    costPriceType: text("cost_price_type", { enum: PRICE_TYPES }),
     sortOrder: integer("sort_order").notNull().default(0),
     // NO batch_id — quotations never touch inventory
   },

@@ -9,12 +9,10 @@ import {
   orders,
   productBatches,
   products,
-  supplierPriceHistory,
   suppliers,
-  type Transaction,
 } from "@/db";
 import { errors } from "@/lib/api";
-import { BUSINESS_TIMEZONE, NEAR_EXPIRY_MONTHS, type PriceType } from "@/lib/constants";
+import { BUSINESS_TIMEZONE, NEAR_EXPIRY_MONTHS } from "@/lib/constants";
 import type { BatchStatus } from "@/lib/validations";
 
 // MFD/EXP are MM/YYYY text. A batch is usable through the end of its EXP month.
@@ -83,8 +81,6 @@ export const batchColumns = {
   mfd: productBatches.mfd,
   exp: productBatches.exp,
   stockQuantity: productBatches.stockQuantity,
-  costPrice: sql<number | null>`${productBatches.costPrice}::float8`,
-  priceType: productBatches.priceType,
   isActive: productBatches.isActive,
   status: batchStatus,
   createdAt: productBatches.createdAt,
@@ -163,29 +159,6 @@ export async function supplierCompany(supplierId: string | null): Promise<string
     .limit(1);
   if (!row) throw errors.badRequest("Selected supplier does not exist");
   return row.companyId;
-}
-
-/** Batch cost prices feed supplier price history (company comes from the supplier). */
-export async function recordSupplierPrice(
-  tx: Transaction,
-  entry: {
-    supplierId: string | null;
-    supplierCompanyId: string | null;
-    productId: string;
-    costPrice: number | null;
-    priceType: PriceType | null;
-    batchNumber: string;
-  },
-): Promise<void> {
-  if (!entry.supplierId || !entry.supplierCompanyId || entry.costPrice === null) return;
-  await tx.insert(supplierPriceHistory).values({
-    supplierId: entry.supplierId,
-    productId: entry.productId,
-    companyId: entry.supplierCompanyId,
-    priceLkr: entry.costPrice.toFixed(2),
-    priceType: entry.priceType,
-    notes: `Batch ${entry.batchNumber}`,
-  });
 }
 
 /** Read access to batches: these pages need batch data. */

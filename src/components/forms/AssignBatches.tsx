@@ -292,8 +292,6 @@ function withCommittedStock(data: ValidBatches, held: Held | undefined): ValidBa
       mfd: item.batchMfd,
       exp: item.batchExp,
       stockQuantity: quantity,
-      costPrice: null,
-      priceType: null,
       isActive: true,
       status: "active",
       createdAt: "",

@@ -1,6 +1,6 @@
 import { appSchema } from "./app-schema";
 import { boolean, index, integer, jsonb, numeric, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
-import { INVOICE_STATUSES, type SectionEnforcement } from "../../lib/constants";
+import { INVOICE_STATUSES, PRICE_TYPES, type SectionEnforcement } from "../../lib/constants";
 import { companyBankDetails } from "./bank-details";
 import { productBatches } from "./batches";
 import { companies } from "./companies";
@@ -77,7 +77,8 @@ export const invoiceItems = appSchema.table(
     exp: text("exp"), // from the assigned batch
     quantity: integer("quantity").notNull(),
     unit: text("unit"),
-    supplierPriceLkr: money("supplier_price_lkr"),
+    supplierPriceLkr: money("supplier_price_lkr"), // the order line's cost_price_lkr (internal, never printed)
+    costPriceType: text("cost_price_type", { enum: PRICE_TYPES }),
     sellingPriceUsd: money("selling_price_usd"),
     lineTotal: money("line_total"),
     sortOrder: integer("sort_order").notNull().default(0),

@@ -31,8 +31,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCompany } from "@/hooks/use-company";
+import { costLinesOf, InternalCostPanel, linesMissingCost } from "@/components/shared/InternalCostPanel";
 import { usePermissions } from "@/hooks/use-permissions";
-import { confirmAction, confirmDanger, confirmInfo, showError } from "@/lib/alerts";
+import { confirmAction, confirmDanger, confirmInfo, showError, showWarning } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
 import { cnfTotalLabel, SHIPPING_MODE, TOTAL_LABELS } from "@/lib/constants";
 import { formatDate, formatDateTime, formatUsd, monYY } from "@/lib/format";
@@ -190,6 +191,17 @@ export function OrderDetail({ id }: { id: string }) {
           key="confirm"
           disabled={busy}
           onClick={async () => {
+            // Every line needs its internal cost first (the server enforces it too, with the same list).
+            if (can("manage_cost_prices")) {
+              const noCost = linesMissingCost(costLinesOf(o.items));
+              if (noCost.length > 0) {
+                showWarning(
+                  `Enter the cost (LKR) and wholesale/retail type on every line before confirming. Missing: ${noCost.join(", ")}. Use Edit to add them.`,
+                  "Costs missing",
+                );
+                return;
+              }
+            }
             // Check which optional party/signature details are missing
             const missing: string[] = [];
             if (!o.consigneeName) missing.push("Consignee");
@@ -567,6 +579,11 @@ export function OrderDetail({ id }: { id: string }) {
               strong
             />
           </div>
+          {can("manage_cost_prices") && (
+            <div className="mt-4">
+              <InternalCostPanel lines={costLinesOf(o.items)} />
+            </div>
+          )}
         </CardContent>
       </Card>
 

@@ -6,7 +6,6 @@ import { cn } from "@/lib/utils";
 import type { Batch } from "@/types/entities";
 import type { MatchKind } from "./allocation";
 
-const lkr = (v: number) => v.toLocaleString("en-LK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** Keys a whole-number quantity field must never accept. */
 const BLOCKED_KEYS = new Set([".", ",", "-", "+", "e", "E"]);
@@ -71,8 +70,6 @@ export const BatchCard = forwardRef<
         <span>
           Stock: <span className="font-mono">{batch.stockQuantity.toLocaleString()}</span>
         </span>
-        <span aria-hidden className="text-text-muted">|</span>
-        <span className="font-mono">{batch.costPrice === null ? "LKR —" : `LKR ${lkr(batch.costPrice)}`}</span>
         {batch.supplierName && (
           <>
             <span aria-hidden className="text-text-muted">|</span>

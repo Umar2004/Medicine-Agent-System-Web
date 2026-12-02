@@ -24,7 +24,6 @@ import type { Batch, BatchStatus, Product } from "@/types/entities";
 
 const ALL = "__all__";
 const muted = <span className="text-text-muted">—</span>;
-const lkr = new Intl.NumberFormat("en-LK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export function BatchesTable({ productId }: { /** Embedded on a product page: fixed product, no page header. */ productId?: string }) {
   const embedded = !!productId;
@@ -119,21 +118,6 @@ export function BatchesTable({ productId }: { /** Embedded on a product page: fi
             </div>
           ) : (
             muted
-          ),
-      },
-      {
-        id: "costPrice",
-        header: "Cost (LKR)",
-        cell: ({ row }) =>
-          row.original.costPrice === null ? (
-            muted
-          ) : (
-            <div>
-              <span className="font-mono">{lkr.format(row.original.costPrice)}</span>
-              {row.original.priceType && (
-                <div className="text-xs text-text-muted capitalize">{row.original.priceType}</div>
-              )}
-            </div>
           ),
       },
       {

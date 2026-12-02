@@ -196,20 +196,29 @@ export async function listRevisions(documentType: RevisionDocumentType, document
  * Human-readable summary of line changes between two versions of a QT/PI, for revision history,
  * e.g. "Price updated for 3 items; 1 item added". Lines are matched by product.
  */
-export function summarizeItemChanges(
-  before: { productId: string; quantity: number; sellingPriceUsd: number | string | null }[],
-  after: { productId: string; quantity: number; sellingPriceUsd: number | string | null }[],
-): string {
+type SummaryLine = {
+  productId: string;
+  quantity: number;
+  sellingPriceUsd: number | string | null;
+  costPriceLkr?: number | string | null;
+  costPriceType?: string | null;
+};
+
+export function summarizeItemChanges(before: SummaryLine[], after: SummaryLine[]): string {
   const key = (l: { productId: string }) => l.productId;
   const prev = new Map(before.map((l) => [key(l), l]));
   const next = new Map(after.map((l) => [key(l), l]));
   let priced = 0;
   let qty = 0;
+  let costed = 0;
+  const money = (v: number | string | null | undefined) => (v === null || v === undefined ? "" : Number(v).toFixed(2));
   for (const [k, l] of next) {
     const p = prev.get(k);
     if (!p) continue;
     if (Number(p.sellingPriceUsd ?? 0).toFixed(2) !== Number(l.sellingPriceUsd ?? 0).toFixed(2)) priced++;
     if (p.quantity !== l.quantity) qty++;
+    // Internal cost: the summary says that it changed, never the values (it is shown to everyone).
+    if (money(p.costPriceLkr) !== money(l.costPriceLkr) || (p.costPriceType || "") !== (l.costPriceType || "")) costed++;
   }
   const added = [...next.keys()].filter((k) => !prev.has(k)).length;
   const removed = [...prev.keys()].filter((k) => !next.has(k)).length;
@@ -217,6 +226,7 @@ export function summarizeItemChanges(
   const parts = [
     priced && `Price updated for ${plural(priced)}`,
     qty && `Quantity updated for ${plural(qty)}`,
+    costed && `Cost updated for ${plural(costed)}`,
     added && `${plural(added)} added`,
     removed && `${plural(removed)} removed`,
   ].filter((p): p is string => !!p);

@@ -12,7 +12,6 @@ import {
   deactivateExpiredBatches,
   expSortKey,
   findBatch,
-  recordSupplierPrice,
   statusFilter,
   supplierCompany,
 } from "@/lib/batches";
@@ -36,7 +35,6 @@ const sortColumns: Record<BatchSortField, AnyColumn | SQLWrapper> = {
   productName: products.brandName,
   exp: expSortKey,
   stockQuantity: productBatches.stockQuantity,
-  costPrice: productBatches.costPrice,
   supplierName: suppliers.name,
   createdAt: productBatches.createdAt,
 };
@@ -95,8 +93,7 @@ export const POST = handler(async (req) => {
   await assertProductExists(input.productId);
   await assertBatchNumberFree(input.productId, input.batchNumber);
   const supplierId = emptyToNull(input.supplierId);
-  const supplierCompanyId = await supplierCompany(supplierId);
-  const priceType = input.priceType || null;
+  await supplierCompany(supplierId); // the supplier must exist
   const isExpiredNow = monthIndex(input.exp) < currentMonthIndex();
 
   const id = await db.transaction(async (tx) => {
@@ -109,19 +106,9 @@ export const POST = handler(async (req) => {
         mfd: input.mfd,
         exp: input.exp,
         stockQuantity: input.stockQuantity,
-        costPrice: input.costPrice === null ? null : input.costPrice.toFixed(2),
-        priceType,
         isActive: input.isActive && !isExpiredNow,
       })
       .returning({ id: productBatches.id });
-    await recordSupplierPrice(tx, {
-      supplierId,
-      supplierCompanyId,
-      productId: input.productId,
-      costPrice: input.costPrice,
-      priceType,
-      batchNumber: input.batchNumber,
-    });
     return row.id;
   });
 

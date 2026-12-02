@@ -9,6 +9,7 @@ import { invoiceResponse, lockInvoice } from "@/lib/invoice-actions";
 import { requirePermission } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
 import { missingEnforcedSections } from "@/lib/validations";
+import { canManageCosts } from "@/lib/line-costs";
 
 /**
  * draft → issued. After this the invoice is read-only. Sections the source PI had OFF must be
@@ -37,5 +38,5 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
   });
 
   auditLog({ user, companyId, actionType: ACTION_TYPES.INVOICE_ISSUED, entityName: "Invoice", entityId: id, meta });
-  return ok(await invoiceResponse(id, companyId));
+  return ok(await invoiceResponse(id, companyId, { costs: await canManageCosts(user) }));
 });

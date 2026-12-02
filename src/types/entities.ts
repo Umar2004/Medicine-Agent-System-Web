@@ -5,8 +5,28 @@ import type {
   QuotationStatus,
   Role,
   OrderStatus,
+  PriceType,
   SectionEnforcement,
+  SupplierPriceSource,
 } from "@/lib/constants";
+
+/**
+ * Internal line cost (LKR) — present only in responses to users with `manage_cost_prices`
+ * (the server removes the keys otherwise). Never printed.
+ */
+export interface LineCostFields {
+  costPriceLkr?: number | null;
+  costPriceType?: PriceType | null;
+}
+
+/** GET /api/products/[id]/last-cost */
+export interface LastCost {
+  costPriceLkr: number;
+  costPriceType: PriceType | null;
+  source: "quotation" | "order" | "supplier_price";
+  reference: string;
+  date: string;
+}
 
 export type { DocumentSection, OrderDocumentType, OrderStatus, QuotationStatus, SectionEnforcement };
 
@@ -113,6 +133,9 @@ export interface SupplierPriceRecord {
   priceType: string | null;
   recordedAt: string;
   notes: string | null;
+  source: SupplierPriceSource | null;
+  orderId: string | null;
+  orderNumber: string | null;
   supplierName: string;
   supplierDeleted: boolean;
   companyName: string;
@@ -166,8 +189,6 @@ export interface Batch {
   mfd: string | null;
   exp: string | null;
   stockQuantity: number;
-  costPrice: number | null;
-  priceType: "wholesale" | "retail" | null;
   isActive: boolean;
   status: BatchStatus;
   createdAt: string;
@@ -279,7 +300,7 @@ export interface BankSummary {
   otherDetails: string | null;
 }
 
-export interface OrderItemDetail {
+export interface OrderItemDetail extends LineCostFields {
   id: string;
   productId: string;
   productNumber: string;
@@ -407,7 +428,7 @@ export interface QuotationListItem {
 }
 
 /** A quotation line — never has a batch (quotations don't touch inventory). */
-export interface QuotationItem {
+export interface QuotationItem extends LineCostFields {
   id: string;
   productId: string;
   productNumber: string;
@@ -495,7 +516,7 @@ export interface InvoiceListItem {
   createdAt: string;
 }
 
-export interface InvoiceItemDetail {
+export interface InvoiceItemDetail extends LineCostFields {
   id: string;
   productId: string;
   productNumber: string;
@@ -509,7 +530,6 @@ export interface InvoiceItemDetail {
   exp: string | null;
   quantity: number;
   unit: string | null;
-  supplierPriceLkr: number | null;
   sellingPriceUsd: number;
   lineTotal: number;
 }

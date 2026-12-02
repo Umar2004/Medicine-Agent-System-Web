@@ -5,6 +5,7 @@ import { auditLog } from "@/lib/audit";
 import { ACTION_TYPES } from "@/lib/constants";
 import { orderActionContext } from "@/lib/order-actions";
 import { getOrderDetail, lockOrder, releaseBatches } from "@/lib/orders";
+import { canManageCosts } from "@/lib/line-costs";
 
 /** batch_assigned → confirmed, stock restored; the document stays a proforma_invoice (CLAUDE.md §7.2 step 4). */
 export const POST = handler<{ id: string }>(async (req, { params }) => {
@@ -29,5 +30,5 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
     newValue: { restored: released },
     meta,
   });
-  return ok(await getOrderDetail(id, companyId));
+  return ok(await getOrderDetail(id, companyId, { costs: await canManageCosts(user) }));
 });

@@ -5,6 +5,7 @@ import { auditLog } from "@/lib/audit";
 import { ACTION_TYPES } from "@/lib/constants";
 import { orderActionContext } from "@/lib/order-actions";
 import { getQuotationDetail, lockQuotation } from "@/lib/quotations";
+import { canManageCosts } from "@/lib/line-costs";
 
 /** Customer accepted the quotation: sent/negotiating → accepted. Ready to convert to a PI. */
 export const POST = handler<{ id: string }>(async (req, { params }) => {
@@ -28,5 +29,5 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
     newValue: { from: from.status, revisionNumber: from.revisionNumber },
     meta,
   });
-  return ok(await getQuotationDetail(id, companyId));
+  return ok(await getQuotationDetail(id, companyId, { costs: await canManageCosts(user) }));
 });
