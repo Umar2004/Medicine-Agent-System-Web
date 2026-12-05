@@ -20,7 +20,7 @@ import { usePermissions } from "@/hooks/use-permissions";
 import { useServerTable } from "@/hooks/use-server-table";
 import { showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatLkr } from "@/lib/format";
 import type { Product, StockReceipt, SupplierOption } from "@/types/entities";
 
 const muted = <span className="text-text-muted">—</span>;
@@ -31,16 +31,26 @@ export function StockReceiptsTable({ initialProductId = "" }: { initialProductId
   const router = useRouter();
   const { can } = usePermissions();
   const canReceive = can("receive_stock");
+  // Internal cost column + "Cost missing" filter (Phase 6): manage_cost_prices only — the API omits cost otherwise.
+  const canCost = can("manage_cost_prices");
   const { params, search, setSearch, resetPage, tableProps } = useServerTable({ id: "receivedAt", desc: true });
   const [productId, setProductId] = useState(initialProductId);
   const [supplierId, setSupplierId] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [unbatched, setUnbatched] = useState(false);
+  const [costMissing, setCostMissing] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
 
-  const filters = { productId, supplierId, dateFrom, dateTo, unbatched: unbatched ? 1 : "" };
+  const filters = {
+    productId,
+    supplierId,
+    dateFrom,
+    dateTo,
+    unbatched: unbatched ? 1 : "",
+    costMissing: canCost && costMissing ? 1 : "",
+  };
   const query = useQuery({
     queryKey: ["stock-receipts", "list", params, filters],
     queryFn: () => api.list<StockReceipt>("/api/stock-receipts", { ...params, ...filters }),
@@ -109,6 +119,28 @@ export function StockReceiptsTable({ initialProductId = "" }: { initialProductId
         header: "Unbatched left",
         cell: ({ row }) => <UnbatchedBadge received={row.original.quantityReceived} remaining={row.original.quantityRemaining} />,
       },
+      ...(canCost
+        ? [
+            {
+              id: "cost",
+              header: "Cost / unit",
+              enableSorting: false,
+              cell: ({ row }) =>
+                row.original.costPriceLkr == null ? (
+                  <span className="rounded-full bg-warning/10 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-warning-text">
+                    Cost missing
+                  </span>
+                ) : (
+                  <div className="whitespace-nowrap">
+                    <div className="font-mono">{formatLkr(row.original.costPriceLkr)}</div>
+                    {row.original.costPriceType && (
+                      <div className="text-xs text-text-muted capitalize">{row.original.costPriceType}</div>
+                    )}
+                  </div>
+                ),
+            } satisfies ColumnDef<StockReceipt, unknown>,
+          ]
+        : []),
       {
         id: "receivedBy",
         header: "Received by",
@@ -116,10 +148,10 @@ export function StockReceiptsTable({ initialProductId = "" }: { initialProductId
         cell: ({ row }) => row.original.createdByName ?? muted,
       },
     ],
-    [],
+    [canCost],
   );
 
-  const filtered = !!(search || productId || supplierId || dateFrom || dateTo || unbatched);
+  const filtered = !!(search || productId || supplierId || dateFrom || dateTo || unbatched || (canCost && costMissing));
 
   async function exportXlsx() {
     setExporting(true);
@@ -213,6 +245,21 @@ export function StockReceiptsTable({ initialProductId = "" }: { initialProductId
             Has unbatched stock
           </Label>
         </div>
+        {canCost && (
+          <div className="flex items-center gap-2">
+            <Switch
+              id="cost-missing-only"
+              checked={costMissing}
+              onCheckedChange={(v) => {
+                setCostMissing(v);
+                resetPage();
+              }}
+            />
+            <Label htmlFor="cost-missing-only" className="text-sm font-normal">
+              Cost missing
+            </Label>
+          </div>
+        )}
         <Button variant="outline" className="ml-auto" onClick={exportXlsx} disabled={exporting}>
           {exporting ? <Loader2 className="animate-spin" /> : <Download />}
           Export

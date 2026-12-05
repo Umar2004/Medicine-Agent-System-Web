@@ -21,7 +21,9 @@ import { cn } from "@/lib/utils";
 import type { SupplierPriceComparison, SupplierPriceRecord, SupplierPriceSummary } from "@/types/entities";
 
 const SOURCE_LABELS: Record<SupplierPriceSource, string> = {
-  batch_assigned: "Batch assigned",
+  stock_receipt: "Delivery",
+  // Written at packing in Phase 5 only (cost now comes from deliveries) — shown as legacy.
+  batch_assigned: "Legacy (packing)",
   manual: "Manual",
   legacy_batch: "Legacy",
 };
@@ -100,7 +102,7 @@ function PriceDetail({
                             </div>
                             <div className="text-xs text-text-muted">
                               {formatDate(r.recordedAt)} · {r.records} record{r.records === 1 ? "" : "s"}
-                              {showCompany && ` · ${r.companyName}`}
+                              {showCompany && ` · ${r.companyName ?? "All companies"}`}
                             </div>
                           </td>
                           <td className="w-20 px-2 py-2 text-right">
@@ -149,17 +151,22 @@ function PriceDetail({
                       {h.supplierDeleted && <span className="ml-1 text-xs text-text-muted">(deleted)</span>}
                       {h.notes && <div className="text-xs text-text-muted">{h.notes}</div>}
                     </td>
-                    {showCompany && <td className="px-3 py-1.5 text-text-secondary">{h.companyName}</td>}
+                    {showCompany && <td className="px-3 py-1.5 text-text-secondary">{h.companyName ?? "All companies"}</td>}
                     <td className="px-3 py-1.5 text-text-secondary">{typeLabel(h.priceType)}</td>
                     <td className="px-3 py-1.5 text-xs whitespace-nowrap">
                       <span
                         className={cn(
                           "rounded-full px-2 py-0.5",
-                          h.source === "batch_assigned" ? "bg-primary-light text-primary" : "bg-muted text-text-secondary",
+                          h.source === "stock_receipt" ? "bg-primary-light text-primary" : "bg-muted text-text-secondary",
                         )}
                       >
                         {SOURCE_LABELS[h.source ?? "legacy_batch"]}
                       </span>
+                      {h.receiptId && h.receiptNumber && (
+                        <Link href={`/stock-receipts/${h.receiptId}`} className="ml-1.5 font-mono text-primary hover:underline">
+                          {h.receiptNumber}
+                        </Link>
+                      )}
                       {h.orderId && h.orderNumber && (
                         <Link href={`/orders/${h.orderId}`} className="ml-1.5 font-mono text-primary hover:underline">
                           {h.orderNumber}

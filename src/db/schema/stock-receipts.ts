@@ -1,6 +1,7 @@
 import { appSchema } from "./app-schema";
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, numeric, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { PRICE_TYPES } from "../../lib/constants";
 import { orders } from "./orders";
 import { products } from "./products";
 import { suppliers } from "./suppliers";
@@ -8,7 +9,8 @@ import { users } from "./users";
 
 /**
  * What the warehouse book records when goods arrive (Phase 4). SHARED — no company_id, like products, batches and
- * suppliers. No batch number, MFD/EXP or price: those are only known at packing (Phase 5).
+ * suppliers. No batch number or MFD/EXP: those are only known at packing (Phase 5). The cost per unit is typed from
+ * the book by office staff (Phase 6) — internal only, never printed.
  * `quantity_remaining` = stock from this delivery not yet turned into a batch ("unbatched stock").
  */
 export const stockReceipts = appSchema.table(
@@ -29,6 +31,9 @@ export const stockReceipts = appSchema.table(
     /** The date/time written in the book (defaults to now, editable for back-entry). */
     receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
     notes: text("notes"),
+    /** Cost per unit in LKR (internal, `manage_cost_prices`). NULL = "Cost missing" (received without it). */
+    costPriceLkr: numeric("cost_price_lkr", { precision: 18, scale: 2 }),
+    costPriceType: text("cost_price_type", { enum: PRICE_TYPES }),
     createdBy: uuid("created_by").references(() => users.id),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

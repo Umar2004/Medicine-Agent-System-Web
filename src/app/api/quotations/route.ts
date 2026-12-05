@@ -19,7 +19,6 @@ import {
 } from "@/lib/quotations";
 import { getRequestMeta } from "@/lib/request-meta";
 import { createQuotationSchema, QUOTATION_SORT_FIELDS, type QuotationSortField } from "@/lib/validations";
-import { allowedLineCosts, canManageCosts } from "@/lib/line-costs";
 
 const sortColumns: Record<QuotationSortField, AnyColumn | SQLWrapper> = {
   quotationNumber: quotations.quotationNumber,
@@ -94,7 +93,7 @@ export const POST = handler(async (req) => {
   await requirePermission(user, "manage_quotations", { meta, companyId });
 
   const input = await parseBody(req, createQuotationSchema);
-  const items = await allowedLineCosts(user, input.items);
+  const items = input.items;
   await assertQuotationRefs(companyId, input);
   const [customer] = await db
     .select({ code: customers.code })
@@ -121,7 +120,7 @@ export const POST = handler(async (req) => {
     }),
   );
 
-  const detail = await getQuotationDetail(id, companyId, { costs: await canManageCosts(user) });
+  const detail = await getQuotationDetail(id, companyId);
   auditLog({
     user,
     companyId,

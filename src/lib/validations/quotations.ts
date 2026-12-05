@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PRICE_TYPES, QUOTATION_STATUSES } from "../constants";
+import { QUOTATION_STATUSES } from "../constants";
 import { monthIndex, MONTH_YEAR_RE } from "./batches";
 import { optionalText, optionalUuid } from "./common";
 
@@ -29,10 +29,7 @@ export const quotationItemSchema = z.object({
     .max(100_000_000),
   unit: optionalText(50),
   sellingPriceUsd: moneyField("a price").gt(0, "Price must be more than 0"),
-  // Internal cost (manage_cost_prices only, never printed). Optional here; a PI needs both to be confirmed.
-  // Sent by users without the permission → ignored by the server (allowedLineCosts).
-  costPriceLkr: moneyField("a cost").nullable(),
-  costPriceType: z.union([z.literal(""), z.enum(PRICE_TYPES)]),
+  // No cost on QT/PI lines since Phase 6 — cost is entered when stock is received (audit/08 §13.4).
 });
 export type QuotationItemInput = z.infer<typeof quotationItemSchema>;
 

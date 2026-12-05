@@ -4,6 +4,7 @@ import { errors, handler, ok, parseBody, requireUuid } from "@/lib/api";
 import { auditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
 import { ACTION_TYPES } from "@/lib/constants";
+import { canManageCosts } from "@/lib/line-costs";
 import { requireAnyModule, requirePermission } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
 import {
@@ -12,8 +13,10 @@ import {
   findStockReceipt,
   isDrawn,
   orderVisibility,
+  receiptCostVisibility,
   receiptUses,
   STOCK_RECEIPT_READ_ROUTES,
+  syncReceiptPrices,
 } from "@/lib/stock-receipts";
 import { emptyToNull, stockReceiptUpdateSchema } from "@/lib/validations";
 
@@ -28,13 +31,14 @@ export const GET = handler<Params>(async (req, { params }) => {
 
   const receipt = await findStockReceipt(id);
   if (!receipt) throw errors.notFound("Stock receipt");
-  const [visible, usedFor] = await Promise.all([orderVisibility(user), receiptUses(id, user)]);
-  return ok({ ...visible(receipt), usedFor });
+  const [visible, usedFor, costs] = await Promise.all([orderVisibility(user), receiptUses(id, user), canManageCosts(user)]);
+  return ok({ ...receiptCostVisibility(costs)(visible(receipt)), usedFor });
 });
 
 /**
  * Edit a receipt. While nothing has been drawn (remaining = received) everything can change and the remaining
- * quantity follows the new quantity. After that only the received date and the note.
+ * quantity follows the new quantity. After that only the received date and the note. The cost has its own route
+ * (`PUT …/cost`, `manage_cost_prices`); the price history row follows product / supplier / date changes here.
  */
 export const PUT = handler<Params>(async (req, { params }) => {
   const id = requireUuid((await params).id, "Stock receipt");
@@ -61,6 +65,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
         input.quantity !== row.quantityReceived;
       if (changed) throw errors.conflict(DRAWN_MESSAGE);
       await tx.update(stockReceipts).set({ receivedAt, notes, updatedAt: new Date() }).where(eq(stockReceipts.id, id));
+      await syncReceiptPrices(tx, [id]);
       return { before: row };
     }
 
@@ -80,6 +85,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
         updatedAt: new Date(),
       })
       .where(eq(stockReceipts.id, id));
+    await syncReceiptPrices(tx, [id]);
     return { before: row };
   });
 
@@ -94,10 +100,14 @@ export const PUT = handler<Params>(async (req, { params }) => {
     newValue: after,
     meta,
   });
-  return ok(after && (await orderVisibility(user))(after));
+  const costs = await canManageCosts(user);
+  return ok(after && receiptCostVisibility(costs)((await orderVisibility(user))(after)));
 });
 
-/** Soft delete — only while nothing has been drawn from the delivery (its stock simply disappears). */
+/**
+ * Soft delete — only while nothing has been drawn from the delivery (its stock simply disappears). Its supplier
+ * price history row goes with it.
+ */
 export const DELETE = handler<Params>(async (req, { params }) => {
   const id = requireUuid((await params).id, "Stock receipt");
   const user = await requireAuth(req);
@@ -107,7 +117,8 @@ export const DELETE = handler<Params>(async (req, { params }) => {
   const before = await findStockReceipt(id);
   if (!before) throw errors.notFound("Stock receipt");
 
-  const [deleted] = await db
+  const deleted = await db.transaction(async (tx) => {
+    const [row] = await tx
     .update(stockReceipts)
     .set({ isDeleted: true, updatedAt: new Date() })
     .where(
@@ -119,6 +130,9 @@ export const DELETE = handler<Params>(async (req, { params }) => {
       ),
     )
     .returning({ id: stockReceipts.id });
+    if (row) await syncReceiptPrices(tx, [id]);
+    return row;
+  });
   if (!deleted) throw errors.conflict("Stock from this delivery has already been used, so it can't be deleted.");
 
   auditLog({

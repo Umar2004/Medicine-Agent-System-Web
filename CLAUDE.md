@@ -293,7 +293,8 @@ COMPANY-SCOPED (Has company_id — filtered in ALL queries):
   ├── document_revisions                    (QT/PI version history; scoped via the parent document)
   ├── invoices + invoice_items + invoice_files
   ├── company_bank_details
-  ├── supplier_price_history                (company_id = the company whose order recorded the price)
+  ├── supplier_price_history                (delivery costs since Phase 6: company_id NULL → shown in every company;
+  │                                          older rows: company_id = the company whose order recorded the price)
   └── packing_lists + packing_list_items
 ```
 
@@ -421,8 +422,9 @@ CREATE TABLE product_batches (
   mfd                   TEXT,                   -- MM/YYYY (e.g. "09/2025")
   exp                   TEXT,                   -- MM/YYYY (e.g. "08/2028")
   stock_quantity        INTEGER NOT NULL CHECK(stock_quantity >= 0),
-  cost_price            DECIMAL(18,2),          -- UNUSED since Phase 2 (cost lives on QT/PI lines); legacy values kept, read only by the inventory/expiry reports
-  price_type            TEXT,                   -- UNUSED since Phase 2 (see cost_price)
+  cost_price            DECIMAL(18,2),          -- INTERNAL (Phase 6): weighted average of its intakes' delivery costs
+                                                --   (recomputeBatchCosts); batches without intakes keep their legacy value
+  price_type            TEXT,                   -- type of the latest costed intake
   is_active             BOOLEAN DEFAULT TRUE,
   created_at            TIMESTAMPTZ DEFAULT NOW(),
   updated_at            TIMESTAMPTZ DEFAULT NOW(),
@@ -441,11 +443,14 @@ CREATE TABLE stock_receipts (                  -- SHARED: one row per product pe
   quantity_remaining    INTEGER NOT NULL,        -- not yet turned into a batch ("unbatched"); 0..quantity_received
   received_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),  -- date/time in the book (editable for back-entry)
   notes                 TEXT,
+  cost_price_lkr        DECIMAL(18,2),           -- INTERNAL cost per unit (Phase 6, manage_cost_prices); NULL = "Cost missing"
+  cost_price_type       TEXT,                    -- 'wholesale' | 'retail' (both or neither)
   created_by            UUID REFERENCES users(id),
   created_at            TIMESTAMPTZ DEFAULT NOW(),
   updated_at            TIMESTAMPTZ DEFAULT NOW(),
   is_deleted            BOOLEAN DEFAULT FALSE
-  -- NO batch number, MFD/EXP or price: those are known only at packing (Phase 5).
+  -- NO batch number or MFD/EXP: those are known only at packing (Phase 5).
+  -- The cost can be set or changed at any time (PUT …/cost), also after the stock was drawn.
   -- Once drawn (remaining < received) only received_at/notes can change and it can't be deleted.
 );
 
@@ -503,15 +508,17 @@ CREATE TABLE supplier_price_history (
   id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   supplier_id           UUID NOT NULL REFERENCES suppliers(id),
   product_id            UUID NOT NULL REFERENCES products(id),
-  company_id            UUID NOT NULL REFERENCES companies(id),
+  company_id            UUID REFERENCES companies(id), -- NULL for delivery costs (shared); set on older rows
   price_lkr             DECIMAL(18,2),
   price_type            TEXT,
-  recorded_at           TIMESTAMPTZ DEFAULT NOW(),
+  recorded_at           TIMESTAMPTZ DEFAULT NOW(),  -- = the receipt's received_at for delivery costs
   notes                 TEXT,
-  source                TEXT,                     -- 'batch_assigned' | 'manual' | 'legacy_batch' (all pre-Phase-2 rows)
-                                                  -- batch_assigned: written at packing, one row per PI line × supplier drawn
-                                                  -- (line cost); deleted on undo/cancel/edit and re-created on re-assign
-  order_id              UUID REFERENCES orders(id) -- the PI the price came from (source = batch_assigned)
+  source                TEXT,                     -- 'stock_receipt' | 'batch_assigned' | 'manual' | 'legacy_batch' (pre-Phase-2)
+                                                  -- stock_receipt (Phase 6): one row per costed receipt (syncReceiptPrices) —
+                                                  --   updated with the receipt, removed when its cost is cleared or it is deleted
+                                                  -- batch_assigned: Phase 5 only, no longer written (shown "Legacy (packing)")
+  order_id              UUID REFERENCES orders(id), -- the PI (source = batch_assigned)
+  receipt_id            UUID REFERENCES stock_receipts(id) -- the delivery (source = stock_receipt); unique when set
 );
 
 -- ===================== QUOTATIONS (QT) =====================
@@ -563,8 +570,8 @@ CREATE TABLE quotation_items (
   unit                  TEXT,
   selling_price_usd     DECIMAL(18,2),
   total_usd             DECIMAL(18,2),
-  cost_price_lkr        DECIMAL(18,2),     -- INTERNAL cost (manage_cost_prices only; never printed)
-  cost_price_type       TEXT,              -- 'wholesale' | 'retail'
+  cost_price_lkr        DECIMAL(18,2),     -- UNUSED since Phase 6 (Phase 2 line cost; not read or written — drop later)
+  cost_price_type       TEXT,              -- UNUSED since Phase 6
   sort_order            INTEGER DEFAULT 0
   -- NO batch_id: quotations never touch inventory
 );
@@ -623,9 +630,9 @@ CREATE TABLE order_items (
   selling_price_usd     DECIMAL(18,2),     -- Per-customer price USD
   total_usd             DECIMAL(18,2),     -- qty × price
   batch_id              UUID REFERENCES product_batches(id),  -- NULL until batches are assigned
-  cost_price_lkr        DECIMAL(18,2),     -- INTERNAL cost (copied from the QT on convert; required on every line to confirm)
-  cost_price_type       TEXT,              -- 'wholesale' | 'retail' (required with the cost)
-  sort_order            INTEGER DEFAULT 0  -- a line split across batches keeps one sort_order (and its cost)
+  cost_price_lkr        DECIMAL(18,2),     -- UNUSED since Phase 6 (Phase 2 line cost; not read or written — drop later)
+  cost_price_type       TEXT,              -- UNUSED since Phase 6
+  sort_order            INTEGER DEFAULT 0  -- a line split across batches keeps one sort_order
 );
 
 -- ===================== REVISIONS =====================
@@ -693,8 +700,9 @@ CREATE TABLE invoice_items (
   exp                   TEXT,
   quantity              INTEGER NOT NULL,
   unit                  TEXT,
-  supplier_price_lkr    DECIMAL(18,2),     -- the PI line's cost_price_lkr at finalize (legacy rows: the batch cost)
-  cost_price_type       TEXT,              -- the PI line's cost_price_type at finalize
+  supplier_price_lkr    DECIMAL(18,2),     -- cost per unit = the batch's cost_price at finalize (snapshot; NULL = no cost).
+                                           --   Phase 2–5 rows hold the PI line cost
+  cost_price_type       TEXT,              -- the batch's price_type at finalize
   selling_price_usd     DECIMAL(18,2),
   line_total            DECIMAL(18,2),
   sort_order            INTEGER DEFAULT 0
@@ -834,7 +842,7 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 | view_audit_log | ✓ | ✓ | | | | |
 | manage_packing_lists | ✓ | ✓ | ✓ | | ✓ | |
 | manage_cost_prices | ✓ | ✓ | ✓ | ✓ | | |
-| receive_stock | ✓ | ✓ | ✓ | | ✓ | |
+| receive_stock | ✓ | ✓ | ✓ | ✓ | ✓ | |
 
 **Notes on permission keys** — which key each pipeline action needs:
 
@@ -852,10 +860,11 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 | CI | packing list | `manage_packing_lists` |
 
 - `manage_*` keys control create/update/delete. **Read access** is granted by sidebar visibility — any role that can see a page can read its data.
-- `manage_cost_prices` — see and edit the internal cost (LKR + wholesale/retail) on QT/PI lines, the CI cost column,
-  costs in revision snapshots and `GET /api/products/[id]/last-cost`. Without it the API leaves the cost fields out
-  (`{ costs }` option on `getQuotationDetail` / `getOrderDetail` / `getInvoiceDetail`) and saves keep the stored costs
-  (`allowedLineCosts` in `src/lib/line-costs.ts`).
+- `manage_cost_prices` — see and enter the internal cost per unit (LKR + wholesale/retail) of deliveries: required on
+  the Receive-stock sheet for these users, Cost column + "Cost missing" filter on Stock Receiving, `PUT
+  /api/stock-receipts/[id]/cost` at any time; and the invoice cost per line + total invoice cost on the CI page.
+  Without it the API leaves the cost fields out (`receiptCostVisibility`, `{ costs }` on `getInvoiceDetail`) and a new
+  receipt is saved without cost ("Cost missing"). QT/PI lines have no cost (Phase 6).
 - `receive_stock` — record, edit and delete stock receipts (`/stock-receipts`), and create a supplier from the
   Receive-stock sheet (`POST /api/suppliers` accepts `manage_suppliers` **or** `receive_stock`). Reading receipts needs
   one of the `/stock-receipts`, `/products` or `/orders` modules. Receipts are not linked to orders (an old row's
@@ -873,7 +882,7 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 | `owner` | Full access, all companies, user management |
 | `admin` | Near-full access within assigned companies |
 | `manager` | Quotations, PIs (incl. confirming), commercial invoices, customers |
-| `office_staff` | Day-to-day quotations and PIs (create/send), customers |
+| `office_staff` | Day-to-day quotations and PIs (create/send), customers, typing deliveries into Receive stock (with cost) |
 | `warehouse_staff` | Products, stock receiving, batches, batch assignment |
 | `staff` | Basic read access (sidebar-visible pages only) |
 
@@ -890,27 +899,28 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 ### 7.1 Pricing Model
 
 ```
-QT / PI Line Item = SELLING PRICE (what customer pays, USD) + INTERNAL COST (what we pay, LKR)
+QT / PI Line Item = SELLING PRICE only (what the customer pays, USD) — no cost on QT/PI since Phase 6
   └── Selling price per customer, per product
       └── Existing customer: auto-load last quoted price; new customer: starts at 0
-  └── Cost (LKR) + wholesale/retail on the same line (manage_cost_prices only, amber "Internal — not printed" strip)
-      └── Auto-filled from the product's newest QT/PI line cost in the company, else its newest supplier price
-      └── QT → PI copies it; batch split rows keep it; finalize copies it to invoice_items.supplier_price_lkr
-      └── Every PI line needs cost + type before the PI can be confirmed (server-enforced)
 
-Batch = stock only (no cost, no selling price). product_batches.cost_price/price_type are legacy, unused.
-
-Supplier price history (source 'batch_assigned') is recorded at packing (§7.8): per PI line × supplier with the
-line's cost — suppliers from the receipts drawn, or for an existing-batch row the batch's supplier_id (its FIRST
-supplier only; no row when it has none). Lines without a cost are skipped.
+COST (what we pay, LKR) is entered at RECEIVING (Phase 6, audit/08 §13.4) — internal, manage_cost_prices only
+  Delivery (stock_receipts) ── cost per unit + wholesale/retail, typed from the warehouse book by office staff
+      └── required for manage_cost_prices users; others save without it → "Cost missing", filled in later
+      └── supplier price history: one row per costed receipt (source 'stock_receipt', company NULL, recorded_at =
+          received_at) — kept in step by syncReceiptPrices (edit cost/supplier/product/date, clear, delete)
+  Batch ── cost_price = weighted average of its intakes' delivery costs (uncosted intakes left out; none → NULL),
+           price_type = the latest costed intake's. Recomputed on packing (applyBatchAssignment) and on a cost edit
+           (recomputeBatchCosts in src/lib/stock-receipts.ts). Batches without intakes keep their legacy cost.
+  Invoice ── finalize copies the batch cost to invoice_items.supplier_price_lkr / cost_price_type (snapshot: later
+             delivery cost edits don't change it). CI page: cost per line, total invoice cost, "N lines without cost".
 
 NO customer-level pricing table exists.
 ```
 
 **Cost is never printed.** No QT/PI/CI/packing-list PDF or preview carries cost or supplier data: the builders in
-`src/lib/pdf-documents.ts` read documents with `costs: false` and map printed columns explicitly.
-`npm run check:pdf-leaks` (read-only) renders the latest documents' PDF HTML and fails on `LKR`, cost values,
-supplier names or `GRN-`.
+`src/lib/pdf-documents.ts` read invoices with `costs: false` (QT/PI details have no cost) and map printed columns
+explicitly. `npm run check:pdf-leaks` (read-only) renders the latest documents' PDF HTML and fails on `LKR`, cost
+values (incl. the delivery costs of the document's products), supplier names or `GRN-`.
 
 ### 7.2 Quotation → Proforma Invoice → Commercial Invoice Lifecycle
 
@@ -931,7 +941,7 @@ PROFORMA INVOICE (PI)       orders row, document_type = proforma_invoice — /or
   draft → sent → negotiating → confirmed → batch_assigned
   - Created from a QT conversion OR directly (some clients skip the quotation)
   - Optional sections (freight / bank / other details) default ON
-  - Confirm = the customer agreed to the terms (no stock movement); blocked until every line has its cost + type
+  - Confirm = the customer agreed to the terms (no stock movement; no cost needed since Phase 6)
   - Changes are made by editing directly: editing a sent PI creates a revision and moves it to negotiating; re-send it
   - Batch assignment happens here: confirmed → batch_assigned, stock deducted
   - Undo batches: stock restored, back to confirmed
@@ -1007,9 +1017,10 @@ supplierId? }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one tra
   inactive / expired → blocked (a deleted batch can be restored on the Batches page, `manage_batches`). Each draw →
   `batch_intakes` (+ audit `BatchCreatedFromReceipt` per batch). Not enough → 409 naming product (and supplier)
 - Then every row is a batch draw: batches locked, active / not expired / stock checked (409 "Stock changed"),
-  deducted, lines split per batch (split rows keep the cost), price history written (§7.1), status → `batch_assigned`
-- **Undo / cancel / edit** (`releaseBatches`): stock goes back to the **batches** (not receipts), intakes stay, this
-  order's `batch_assigned` price history rows are deleted
+  deducted, lines split per batch, batch costs recomputed from their intakes (§7.1), status → `batch_assigned`.
+  No supplier price history here (it is written per delivery since Phase 6)
+- **Undo / cancel / edit** (`releaseBatches`): stock goes back to the **batches** (not receipts), intakes stay (and
+  so does the batch cost)
 - On the Commercial Invoice PDF, MFD/EXP come from the **assigned batch**, not the PI
 - Page `/orders/[id]/assign-batches` (`AssignBatches` + `src/components/batch-assignment/`): product list (search, status
   filters, done → partial → pending) beside the selected line's `BatchRowsTable` (batch no. suggests the product's
@@ -1171,7 +1182,6 @@ export const ACTION_TYPES = {
 | GET | `/api/products/[id]/valid-batches` | Packing data: usable batches (active, in stock, not expired) + `knownBatches` (all) + `received` (unbatched per supplier) |
 | GET | `/api/products/[id]/best-supplier-price` | Best supplier price |
 | GET | `/api/products/[id]/supplier-history` | Price history |
-| GET | `/api/products/[id]/last-cost` | Newest cost for this product in the company (QT/PI line, else supplier price) — `manage_cost_prices` |
 
 ### Batches (SHARED)
 | Method | Route | Description |
@@ -1184,17 +1194,19 @@ export const ACTION_TYPES = {
 ### Stock Receipts (SHARED) — Phase 4
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/stock-receipts` | List (productId, supplierId, dateFrom/dateTo, `unbatched=1`, search; `format=xlsx` exports) |
-| POST | `/api/stock-receipts` | Receive a delivery: `{ supplierId, receivedAt, notes, rows[{productId, quantity}] }` → one `GRN-` receipt per row, one transaction (`receive_stock`). No order field: receipts are not linked to orders (stock is shared; drawn oldest-first at packing). The sheet shows per product "Needed" = ordered on all confirmed PIs − stock on hand |
-| GET/PUT/DELETE | `/api/stock-receipts/[id]` | Detail (+ `usedFor`: batches made from it, from `batch_intakes`) / edit (drawn: date + note only) / soft-delete (undrawn only) |
+| GET | `/api/stock-receipts` | List (productId, supplierId, dateFrom/dateTo, `unbatched=1`, `costMissing=1`, search; `format=xlsx` exports). Cost fields + `costMissing` only with `manage_cost_prices` |
+| POST | `/api/stock-receipts` | Receive a delivery: `{ supplierId, receivedAt, notes, rows[{productId, quantity, costPriceLkr, costPriceType}] }` (cost + type required with `manage_cost_prices`, ignored without) → one `GRN-` receipt per row, one transaction (`receive_stock`). No order field: receipts are not linked to orders (stock is shared; drawn oldest-first at packing). The sheet shows per product "Needed" = ordered on all confirmed PIs − stock on hand |
+| GET/PUT/DELETE | `/api/stock-receipts/[id]` | Detail (+ `usedFor`: batches made from it, from `batch_intakes`) / edit (drawn: date + note only; not the cost) / soft-delete (undrawn only; removes its price history row) |
+| PUT | `/api/stock-receipts/[id]/cost` | Set or clear the cost per unit + type at any time (`manage_cost_prices`): updates the price history row and the cost of every batch fed from it; audited `StockReceiptUpdated` with old/new cost |
 | GET | `/api/stock-receipts/order-options` | Confirmed PIs (accessible companies) with their ordered quantities per product — source of the sheet's "Needed" column (`receive_stock`) |
 
 ### Customers, Suppliers, Manufacturers — Standard CRUD
 
 Customers are company-scoped. Suppliers and manufacturers are SHARED: no `X-Company-Id` needed, and the owner can
 create and edit them in "All companies" mode. `GET /api/suppliers/options` lists every supplier (batch form).
-Supplier price comparison (`/api/products/[id]/best-supplier-price`, `/supplier-history`) stays company-scoped
-through `supplier_price_history.company_id`; the owner in "All companies" mode sees every company's rows with a Company column.
+Supplier price comparison (`/api/products/[id]/best-supplier-price`, `/supplier-history`): delivery costs (Phase 6,
+`company_id` NULL) show in every company; older rows stay with their company. The owner in "All companies" mode sees
+every row with a Company column ("All companies" for delivery costs). Source "Delivery" links to the GRN.
 
 Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only CSV) → review, fill `keep_id` →
 `npm run db:merge-suppliers -- [--dry-run]`. `db:import-legacy` maps legacy duplicates through the same CSV.

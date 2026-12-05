@@ -1,21 +1,25 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeft, Loader2, Lock, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { StockReceiptSheet } from "@/components/forms/StockReceiptSheet";
+import { PriceTypeToggle } from "@/components/shared/PriceTypeToggle";
 import { UnbatchedBadge } from "@/components/shared/UnbatchedBadge";
 import { actionLabel } from "@/components/tables/AuditLogTable";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { usePermissions } from "@/hooks/use-permissions";
 import { confirmDanger, showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
-import { formatDateTime, monYY } from "@/lib/format";
+import type { PriceType } from "@/lib/constants";
+import { formatDateTime, formatLkr, monYY } from "@/lib/format";
+import { stockReceiptCostSchema } from "@/lib/validations/stock-receipts";
 import type { AuditLogEntry, StockReceiptDetail as Receipt } from "@/types/entities";
 
 function Detail({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
@@ -37,6 +41,7 @@ export function StockReceiptDetail({ id }: { id: string }) {
   const { can } = usePermissions();
   const canReceive = can("receive_stock");
   const canAudit = can("view_audit_log");
+  const canCost = can("manage_cost_prices");
   const [editOpen, setEditOpen] = useState(false);
 
   const query = useQuery({
@@ -170,32 +175,35 @@ export function StockReceiptDetail({ id }: { id: string }) {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Quantity</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <dl className="space-y-4">
-              <Detail label="Received" value={`${r.quantityReceived.toLocaleString()}${unit}`} mono />
-              <Detail
-                label="Not yet batched"
-                value={
-                  <span className="flex items-center gap-2">
-                    <span className="font-mono">{r.quantityRemaining.toLocaleString()}</span>
-                    <UnbatchedBadge received={r.quantityReceived} remaining={r.quantityRemaining} />
-                  </span>
-                }
-              />
-              <Detail label="Batched" value={(r.quantityReceived - r.quantityRemaining).toLocaleString()} mono />
-            </dl>
-            {drawn && (
-              <p className="mt-4 text-xs text-text-secondary">
-                Stock from this delivery has been batched, so only the date and note can be changed and it can&apos;t be
-                deleted.
-              </p>
-            )}
-          </CardContent>
-        </Card>
+        <div className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Quantity</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <dl className="space-y-4">
+                <Detail label="Received" value={`${r.quantityReceived.toLocaleString()}${unit}`} mono />
+                <Detail
+                  label="Not yet batched"
+                  value={
+                    <span className="flex items-center gap-2">
+                      <span className="font-mono">{r.quantityRemaining.toLocaleString()}</span>
+                      <UnbatchedBadge received={r.quantityReceived} remaining={r.quantityRemaining} />
+                    </span>
+                  }
+                />
+                <Detail label="Batched" value={(r.quantityReceived - r.quantityRemaining).toLocaleString()} mono />
+              </dl>
+              {drawn && (
+                <p className="mt-4 text-xs text-text-secondary">
+                  Stock from this delivery has been batched, so only the date and note can be changed and it can&apos;t be
+                  deleted.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+          {canCost && <ReceiptCostCard receipt={r} />}
+        </div>
       </div>
 
       <Card>
@@ -271,5 +279,114 @@ export function StockReceiptDetail({ id }: { id: string }) {
 
       {canReceive && <StockReceiptSheet open={editOpen} onOpenChange={setEditOpen} receipt={r} />}
     </div>
+  );
+}
+
+/**
+ * Internal cost per unit of a delivery (Phase 6) — `manage_cost_prices` only, editable at any time. Saving updates
+ * the supplier price history row and the cost of every batch made from this delivery; invoices already created keep
+ * their cost.
+ */
+function ReceiptCostCard({ receipt }: { receipt: Receipt }) {
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [cost, setCost] = useState("");
+  const [type, setType] = useState<"" | PriceType>("");
+  const [error, setError] = useState<string | null>(null);
+  const missing = receipt.costPriceLkr == null;
+
+  const save = useMutation({
+    mutationFn: (body: { costPriceLkr: number; costPriceType: "" | PriceType }) =>
+      api.put(`/api/stock-receipts/${receipt.id}/cost`, body),
+    onSuccess: () => {
+      toast.success(`Cost saved for ${receipt.receiptNumber}`);
+      setEditing(false);
+      for (const key of ["stock-receipts", "supplier-prices", "products", "batches"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
+    onError: (err) => showError(errorMessage(err)),
+  });
+
+  function startEdit() {
+    setCost(receipt.costPriceLkr == null ? "" : String(receipt.costPriceLkr));
+    setType(receipt.costPriceType ?? "");
+    setError(null);
+    setEditing(true);
+  }
+
+  function submit() {
+    const parsed = stockReceiptCostSchema.safeParse({
+      costPriceLkr: cost.trim() === "" ? null : Number(cost),
+      costPriceType: type,
+    });
+    if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? "Check the cost");
+    if (parsed.data.costPriceLkr === null) return setError("Enter the cost per unit");
+    setError(null);
+    save.mutate({ costPriceLkr: parsed.data.costPriceLkr, costPriceType: parsed.data.costPriceType });
+  }
+
+  return (
+    <Card className="border-warning/30">
+      <CardHeader className="flex flex-row items-center justify-between gap-2">
+        <CardTitle className="text-base">Cost</CardTitle>
+        <span className="flex items-center gap-1 text-xs font-medium text-warning-text">
+          <Lock className="size-3" />
+          Internal — not printed
+        </span>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {editing ? (
+          <>
+            <label className="block space-y-1 text-xs font-medium text-text-secondary">
+              Cost per unit (LKR)
+              <Input
+                type="number"
+                min={0}
+                step="0.01"
+                inputMode="decimal"
+                className="font-mono"
+                value={cost}
+                onChange={(e) => setCost(e.target.value)}
+                aria-invalid={!!error || undefined}
+                autoFocus
+              />
+            </label>
+            <PriceTypeToggle value={type} onChange={setType} label="Price type" />
+            {error && <p className="text-xs text-destructive">{error}</p>}
+            <div className="flex gap-2">
+              <Button size="sm" onClick={submit} disabled={save.isPending}>
+                {save.isPending && <Loader2 className="animate-spin" />}
+                Save cost
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setEditing(false)} disabled={save.isPending}>
+                Cancel
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            {missing ? (
+              <span className="inline-block rounded-full bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning-text">
+                Cost missing
+              </span>
+            ) : (
+              <div>
+                <div className="font-mono text-lg font-semibold">{formatLkr(receipt.costPriceLkr)}</div>
+                <div className="text-xs text-text-secondary capitalize">{receipt.costPriceType ?? "—"} · per unit</div>
+              </div>
+            )}
+            <Button size="sm" variant="outline" onClick={startEdit}>
+              <Pencil />
+              {missing ? "Add cost" : "Change cost"}
+            </Button>
+          </>
+        )}
+        <p className="text-xs text-text-secondary">
+          Recorded as this supplier&apos;s price. Changing it also updates the cost of batches made from this delivery;
+          invoices already created keep their cost.
+        </p>
+      </CardContent>
+    </Card>
   );
 }

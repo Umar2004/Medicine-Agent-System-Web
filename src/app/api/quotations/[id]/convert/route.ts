@@ -6,7 +6,6 @@ import { NUMBER_CONSTRAINTS, withNumberRetry } from "@/lib/number-generator";
 import { orderActionContext } from "@/lib/order-actions";
 import { getOrderDetail } from "@/lib/orders";
 import { convertQuotationToPI, getQuotationDetail, lockQuotation } from "@/lib/quotations";
-import { canManageCosts } from "@/lib/line-costs";
 
 /**
  * QT → PI: accepted → converted. Creates a draft proforma invoice (orders table) with the same
@@ -24,8 +23,8 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
   );
 
   const [quotation, order] = await Promise.all([
-    getQuotationDetail(id, companyId, { costs: await canManageCosts(user) }),
-    getOrderDetail(created.orderId, companyId, { costs: await canManageCosts(user) }),
+    getQuotationDetail(id, companyId),
+    getOrderDetail(created.orderId, companyId),
   ]);
   auditLog({
     user,

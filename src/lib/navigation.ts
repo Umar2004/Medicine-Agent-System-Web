@@ -91,7 +91,7 @@ export const DEFAULT_ROLE_MODULES: Record<Exclude<Role, "owner">, string[]> = {
     "/supplier-prices",
     "/reports",
   ],
-  office_staff: ["/products", "/batches", "/quotations", "/orders", "/invoices", "/customers"],
+  office_staff: ["/products", "/stock-receipts", "/batches", "/quotations", "/orders", "/invoices", "/customers"],
   // Batch assignment now lives on the PI (/orders), so warehouse staff no longer need /quotations.
   warehouse_staff: ["/products", "/stock-receipts", "/batches", "/manufacturers", "/orders", "/invoices", "/packing"],
   staff: ["/products", "/batches", "/quotations", "/customers"],

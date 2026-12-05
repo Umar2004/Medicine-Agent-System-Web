@@ -129,7 +129,8 @@ const PARTIES: { key: PartyKey; title: string; hint: string; fields: [keyof Invo
 export function InvoiceDetail({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const { can, canSee } = usePermissions();
-  // Internal line cost (from the PI line) — only with manage_cost_prices; the API omits it otherwise.
+  // Internal cost per unit (the batch's weighted delivery cost, copied at finalize) — only with manage_cost_prices;
+  // the API omits it otherwise. Never on any PDF.
   const canCost = can("manage_cost_prices");
   const { companyId, isAllCompanies, switchCompany } = useCompany();
 
@@ -276,6 +277,8 @@ export function InvoiceDetail({ id }: { id: string }) {
     })();
   }
   const goods = inv.items.reduce((s, i) => s + i.lineTotal, 0);
+  const uncosted = inv.items.filter((i) => i.costPriceLkr == null).length;
+  const totalCostLkr = inv.items.reduce((s, i) => s + (i.costPriceLkr ?? 0) * i.quantity, 0);
 
   return (
     <form onSubmit={handleSubmit((v) => save.mutate(v))} noValidate className="space-y-6">
@@ -502,7 +505,7 @@ export function InvoiceDetail({ id }: { id: string }) {
                 <th className="py-2 pr-3 text-right font-medium">Qty</th>
                 {canCost && (
                   <th className="py-2 pr-3 text-right font-medium text-warning-text" title="Internal — not printed">
-                    Cost (LKR)
+                    Cost / unit (LKR)
                   </th>
                 )}
                 <th className="py-2 pr-3 text-right font-medium">Unit price</th>
@@ -540,6 +543,32 @@ export function InvoiceDetail({ id }: { id: string }) {
               ))}
             </tbody>
           </table>
+          {canCost && (
+            <div className="mt-4 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm">
+              <div>
+                <div className="text-xs font-medium text-warning-text">Internal — not printed</div>
+                <div className="mt-0.5">
+                  Total invoice cost:{" "}
+                  <span className="font-mono font-semibold">
+                    LKR {totalCostLkr.toLocaleString("en-LK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                  {uncosted > 0 && <span className="text-text-secondary"> (lines with a cost only)</span>}
+                </div>
+                <p className="mt-1 text-xs text-text-secondary">
+                  Cost per unit = the batch&apos;s average delivery cost when the invoice was created.
+                  {inv.status === "draft"
+                    ? " Later changes to delivery costs don't update this invoice."
+                    : " This invoice keeps these costs even if delivery costs change later."}
+                </p>
+              </div>
+              {uncosted > 0 && (
+                <p className="flex items-center gap-1.5 font-medium text-warning-text">
+                  <CircleAlert className="size-4 shrink-0" />
+                  {uncosted} {uncosted === 1 ? "line" : "lines"} without cost
+                </p>
+              )}
+            </div>
+          )}
           <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
             <p className="max-w-md text-sm text-text-secondary italic">
               {inv.amountInWords ?? usdAmountInWords(toCents(inv.totalAmountUsd))}

@@ -5,7 +5,6 @@ import { auditLog } from "@/lib/audit";
 import { ACTION_TYPES } from "@/lib/constants";
 import { orderActionContext } from "@/lib/order-actions";
 import { getQuotationDetail, lockQuotation } from "@/lib/quotations";
-import { canManageCosts } from "@/lib/line-costs";
 
 /** Mark as sent to the customer: draft → sent (also re-sends a revised negotiating quotation). */
 export const POST = handler<{ id: string }>(async (req, { params }) => {
@@ -30,5 +29,5 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
     newValue: { from: from.status, revisionNumber: from.revisionNumber },
     meta,
   });
-  return ok(await getQuotationDetail(id, companyId, { costs: await canManageCosts(user) }));
+  return ok(await getQuotationDetail(id, companyId));
 });

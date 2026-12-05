@@ -13,14 +13,18 @@ type Row = Record<string, unknown>;
 const rowsOf = async <T extends Row>(q: SQL) => (await db.execute(q)) as unknown as T[];
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
-/** CLAUDE.md §6: supplier price comparison = manage_suppliers or view_reports. Company-scoped. */
+/**
+ * CLAUDE.md §6: supplier price comparison = manage_suppliers or view_reports. Delivery costs (Phase 6, `company_id`
+ * NULL — stock and suppliers are shared) show in every company; older rows stay with the company that recorded them.
+ */
 export async function requireSupplierPrices(req: NextRequest, user: SessionUser): Promise<string | null> {
   const companyId = await resolveCompany(req, user);
   await requireAnyPermission(user, ["manage_suppliers", "view_reports"], { meta: getRequestMeta(req), companyId });
   return companyId;
 }
 
-const inCompany = (companyId: string | null): SQL => (companyId ? sql`h.company_id = ${companyId}::uuid` : sql`true`);
+const inCompany = (companyId: string | null): SQL =>
+  companyId ? sql`(h.company_id = ${companyId}::uuid or h.company_id is null)` : sql`true`;
 
 /** One row per product with price records: the lowest current price per type. */
 export async function listPriceSummaries(companyId: string | null, search: string | undefined, limit: number, offset: number) {
@@ -80,7 +84,7 @@ export async function comparePrices(productId: string, companyId: string | null)
              row_number() over w as rn
       from app.supplier_price_history h
       join app.suppliers s on s.id = h.supplier_id and s.is_deleted = false
-      join app.companies c on c.id = h.company_id
+      left join app.companies c on c.id = h.company_id
       where h.product_id = ${productId}::uuid and h.price_lkr is not null and ${inCompany(companyId)}
       window w as (partition by h.supplier_id, coalesce(h.price_type, '') order by h.recorded_at desc, h.id desc)
     ) x
@@ -97,7 +101,7 @@ export async function comparePrices(productId: string, companyId: string | null)
     return {
       supplierId: String(r.supplier_id),
       supplierName: String(r.supplier_name),
-      companyName: String(r.company_name),
+      companyName: (r.company_name as string | null) ?? null,
       priceType: r.price_type as string | null,
       priceLkr: price,
       previousPriceLkr: num(r.previous_price),
@@ -112,13 +116,14 @@ export async function comparePrices(productId: string, companyId: string | null)
 export async function priceHistory(productId: string, companyId: string | null, limit: number, offset: number) {
   const rows = await rowsOf(sql`
     select h.id, h.price_lkr::float8 as price, h.price_type, h.recorded_at, h.notes,
-           h.source, h.order_id, o.order_number,
+           h.source, h.order_id, o.order_number, h.receipt_id, sr.receipt_number,
            s.name as supplier_name, s.is_deleted as supplier_deleted, c.name as company_name,
            count(*) over ()::int as total
     from app.supplier_price_history h
     join app.suppliers s on s.id = h.supplier_id
-    join app.companies c on c.id = h.company_id
+    left join app.companies c on c.id = h.company_id
     left join app.orders o on o.id = h.order_id
+    left join app.stock_receipts sr on sr.id = h.receipt_id
     where h.product_id = ${productId}::uuid and ${inCompany(companyId)}
     order by h.recorded_at desc, h.id desc
     limit ${limit} offset ${offset}`);
@@ -133,9 +138,11 @@ export async function priceHistory(productId: string, companyId: string | null, 
       source: (r.source as SupplierPriceSource | null) ?? null,
       orderId: (r.order_id as string | null) ?? null,
       orderNumber: (r.order_number as string | null) ?? null,
+      receiptId: (r.receipt_id as string | null) ?? null,
+      receiptNumber: (r.receipt_number as string | null) ?? null,
       supplierName: String(r.supplier_name),
       supplierDeleted: Boolean(r.supplier_deleted),
-      companyName: String(r.company_name),
+      companyName: (r.company_name as string | null) ?? null,
     })),
   };
 }

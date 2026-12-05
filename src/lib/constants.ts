@@ -81,7 +81,7 @@ export const PERMISSION_LABELS: Record<PermissionKey, { label: string; hint: str
   manage_packing_lists: { label: "Manage packing lists", hint: "Create, edit and delete packing lists" },
   manage_cost_prices: {
     label: "Manage cost prices",
-    hint: "See and enter the internal LKR cost and wholesale/retail type on quotation and PI lines (never printed)",
+    hint: "See and enter the internal LKR cost per unit and wholesale/retail type of deliveries, and invoice costs (never printed)",
   },
   receive_stock: {
     label: "Receive stock",
@@ -106,7 +106,14 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<Role, "owner">, Permission
     "manage_cost_prices",
     "receive_stock",
   ],
-  office_staff: ["manage_quotations", "manage_proforma_invoices", "manage_customers", "manage_cost_prices"],
+  office_staff: [
+    "manage_quotations",
+    "manage_proforma_invoices",
+    "manage_customers",
+    "manage_cost_prices",
+    // Office staff type the warehouse book into Receive stock, with the cost (audit/08 §13).
+    "receive_stock",
+  ],
   warehouse_staff: [
     "approve_orders",
     "manage_products",
@@ -181,10 +188,10 @@ export const PRICE_TYPES = ["wholesale", "retail"] as const;
 export type PriceType = (typeof PRICE_TYPES)[number];
 
 /**
- * Where a supplier price history row came from: written at batch assignment (Phase 5), entered by hand,
- * or by the old batch form (cost was on the batch before Phase 2).
+ * Where a supplier price history row came from: a delivery's cost (Phase 6, one row per receipt), batch assignment
+ * (Phase 5 only — no longer written), entered by hand, or the old batch form (cost was on the batch before Phase 2).
  */
-export const SUPPLIER_PRICE_SOURCES = ["batch_assigned", "manual", "legacy_batch"] as const;
+export const SUPPLIER_PRICE_SOURCES = ["stock_receipt", "batch_assigned", "manual", "legacy_batch"] as const;
 export type SupplierPriceSource = (typeof SUPPLIER_PRICE_SOURCES)[number];
 
 export const ACTION_TYPES = {

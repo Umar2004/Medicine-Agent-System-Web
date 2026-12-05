@@ -7,7 +7,6 @@ import {
   productBatches,
   products,
   stockReceipts,
-  supplierPriceHistory,
   suppliers,
   type Transaction,
 } from "@/db";
@@ -15,6 +14,7 @@ import { errors } from "@/lib/api";
 import { currentMonthIndex, isExpired } from "@/lib/batches";
 import { centsToDecimal, lineTotalCents } from "@/lib/money";
 import { lockOrder, releaseBatches } from "@/lib/orders";
+import { recomputeBatchCosts } from "@/lib/stock-receipts";
 import { emptyToNull, monthIndex, type AssignBatchesInput, type BatchRowInput } from "@/lib/validations";
 
 type ReceivedRow = Extract<BatchRowInput, { source: "received" }>;
@@ -48,11 +48,12 @@ const range = (mfd: string | null, exp: string | null) => `${mfd ?? "—"} – $
  *
  * Each line comes as batch rows. "Received" rows first turn received (unbatched) stock into a batch — new, or a
  * top-up of an existing batch with the same number — recording `batch_intakes`; after that every row is a plain
- * batch draw and the original logic runs: lock batches, check, deduct, split lines. Supplier price history is
- * written per line × supplier (receipts' suppliers, or the existing batch's first supplier).
+ * batch draw and the original logic runs: lock batches, check, deduct, split lines. Batches fed from receipts get
+ * their cost recomputed (weighted average of their intakes, Phase 6). No supplier price history here any more — it is
+ * written when a delivery's cost is entered (audit/08 §13.4).
  *
  * On a batch_assigned PI (editing) the current assignment is released first — stock back to the batches, split
- * lines merged, its price history removed — then the new one applied, so a failed edit rolls back entirely.
+ * lines merged — then the new one applied, so a failed edit rolls back entirely.
  */
 export async function applyBatchAssignment(
   tx: Transaction,
@@ -95,7 +96,7 @@ export async function applyBatchAssignment(
   if (rowsByLine.size !== lines.length) throw errors.badRequest("Assignment contains lines that are not on this order");
 
   // 1. Received rows → batches (+ intakes). Returns the batch each received row became.
-  const { rowBatch, draws, intakeSummaries } = await intakeReceivedStock(tx, id, lines, rowsByLine, userId);
+  const { rowBatch, intakeSummaries } = await intakeReceivedStock(tx, id, lines, rowsByLine, userId);
 
   // Every row is now a draw from a batch; merge rows of one line that hit the same batch.
   const byLine = new Map<string, Map<string, number>>();
@@ -171,47 +172,12 @@ export async function applyBatchAssignment(
           unit: line.unit,
           sellingPriceUsd: line.sellingPriceUsd,
           totalUsd: centsToDecimal(lineTotalCents(quantity, line.sellingPriceUsd)),
-          // Every split row keeps the line's internal cost (audit/08 §6.3).
-          costPriceLkr: line.costPriceLkr,
-          costPriceType: line.costPriceType,
           batchId,
           sortOrder: line.sortOrder,
         })),
       );
     }
   }
-
-  // 4. Supplier price history: one row per line × supplier, with the line's cost (audit/08 §6.3, §6.7b).
-  //    Received rows → the receipts' suppliers; existing-batch rows → the batch's supplier_id (its FIRST supplier
-  //    only), skipped when the batch has none. Lines without a cost record nothing.
-  const history: (typeof supplierPriceHistory.$inferInsert)[] = [];
-  for (const line of lines) {
-    if (line.costPriceLkr === null) continue;
-    const perSupplier = new Map<string, number>();
-    rowsByLine.get(line.id)!.forEach((row, i) => {
-      if (row.source === "received") {
-        for (const d of draws) {
-          if (d.rowKey === `${line.id}#${i}`) perSupplier.set(d.supplierId, (perSupplier.get(d.supplierId) ?? 0) + d.quantity);
-        }
-      } else {
-        const supplierId = batchMap.get(row.batchId)?.supplierId;
-        if (supplierId) perSupplier.set(supplierId, (perSupplier.get(supplierId) ?? 0) + row.quantity);
-      }
-    });
-    for (const [supplierId, quantity] of perSupplier) {
-      history.push({
-        supplierId,
-        productId: line.productId,
-        companyId: order.companyId,
-        priceLkr: line.costPriceLkr,
-        priceType: line.costPriceType,
-        source: "batch_assigned",
-        orderId: id,
-        notes: `${quantity.toLocaleString("en-US")}${line.unit ? ` ${line.unit}` : ""} packed for ${order.orderNumber}`,
-      });
-    }
-  }
-  if (history.length) await tx.insert(supplierPriceHistory).values(history);
 
   await tx.update(orders).set({ status: "batch_assigned", updatedAt: new Date() }).where(eq(orders.id, id));
 
@@ -221,7 +187,7 @@ export async function applyBatchAssignment(
     quantity,
     stockAfter: batchMap.get(batchId)!.stockQuantity - quantity,
   }));
-  return { deducted, restored, intakeSummaries, historyRows: history.length };
+  return { deducted, restored, intakeSummaries };
 }
 
 /**
@@ -427,6 +393,8 @@ async function intakeReceivedStock(
   await tx
     .insert(batchIntakes)
     .values(draws.map((d) => ({ batchId: d.batchId, receiptId: d.receiptId, quantity: d.quantity, orderId, createdBy: userId })));
+  // Batch cost = weighted average of its intakes' delivery costs (Phase 6).
+  await recomputeBatchCosts(tx, [...perBatch.keys()]);
 
   return { rowBatch, draws, intakeSummaries };
 }

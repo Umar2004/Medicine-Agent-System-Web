@@ -134,7 +134,8 @@ export async function invoicePartiesForOrder(
 
 /**
  * Creates a draft Commercial Invoice as an exact copy of a batch-assigned PI (CLAUDE.md §7.12).
- * MFD/EXP come from the assigned batch (§7.8); supplier price is the batch cost.
+ * MFD/EXP come from the assigned batch (§7.8). The line cost is the batch cost (Phase 6: weighted average of the
+ * deliveries it came from; NULL when none of them has a cost) — a snapshot: later delivery cost edits don't change it.
  * Freight always counts on the CI (all sections are shown), even if the PI hid it.
  */
 export async function createInvoiceFromOrder(
@@ -154,9 +155,9 @@ export async function createInvoiceFromOrder(
       itemExp: orderItems.exp,
       batchMfd: productBatches.mfd,
       batchExp: productBatches.exp,
-      // The line's internal cost — not the batch's (cost moved from batches to QT/PI lines in Phase 2).
-      costPriceLkr: orderItems.costPriceLkr,
-      costPriceType: orderItems.costPriceType,
+      // Internal cost from the batch (cost at receiving, Phase 6) — never from the PI line any more.
+      costPriceLkr: productBatches.costPrice,
+      costPriceType: productBatches.priceType,
       sortOrder: orderItems.sortOrder,
     })
     .from(orderItems)

@@ -28,9 +28,6 @@ function toExisting(o: OrderDetail): ExistingDocument {
         quantity: i.quantity,
         unit: i.unit ?? "",
         sellingPriceUsd: i.sellingPriceUsd,
-        // Absent when the viewer can't see costs — the server keeps the stored ones on save.
-        costPriceLkr: i.costPriceLkr ?? null,
-        costPriceType: i.costPriceType ?? "",
       })),
       airFreight: o.airFreight,
       cnfDestination: o.cnfDestination ?? "",

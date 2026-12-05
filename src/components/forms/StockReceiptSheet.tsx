@@ -10,6 +10,7 @@ import { FormField } from "@/components/forms/FormField";
 import { SupplierFormSheet } from "@/components/forms/SupplierFormSheet";
 import { EntityCombobox } from "@/components/shared/EntityCombobox";
 import { FormSheet } from "@/components/shared/FormSheet";
+import { PriceTypeToggle } from "@/components/shared/PriceTypeToggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,6 +19,7 @@ import { showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
 import {
   stockReceiptCreateSchema,
+  stockReceiptCreateWithCostSchema,
   type StockReceiptCreateInput,
   type StockReceiptRowInput,
 } from "@/lib/validations/stock-receipts";
@@ -29,7 +31,7 @@ function toLocalInput(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-const emptyRow: StockReceiptRowInput = { productId: "", quantity: Number.NaN };
+const emptyRow: StockReceiptRowInput = { productId: "", quantity: Number.NaN, costPriceLkr: null, costPriceType: "" };
 
 function toFormValues(receipt: StockReceipt | null | undefined, defaults: StockReceiptDefaults): StockReceiptCreateInput {
   if (receipt) {
@@ -37,7 +39,15 @@ function toFormValues(receipt: StockReceipt | null | undefined, defaults: StockR
       supplierId: receipt.supplierId,
       receivedAt: toLocalInput(new Date(receipt.receivedAt)),
       notes: receipt.notes ?? "",
-      rows: [{ productId: receipt.productId, quantity: receipt.quantityReceived }],
+      rows: [
+        {
+          productId: receipt.productId,
+          quantity: receipt.quantityReceived,
+          // Cost is changed on the receipt page (its own action); kept here only so the form validates.
+          costPriceLkr: receipt.costPriceLkr ?? null,
+          costPriceType: receipt.costPriceType ?? "",
+        },
+      ],
     };
   }
   return {
@@ -59,7 +69,10 @@ export interface StockReceiptDefaults {
  * "Receive stock" (audit/09 §1.3): one delivery (supplier, received date & time, note) with a row per product.
  * Each row becomes one GRN. Beside each product the sheet shows how much is still needed: what all confirmed PIs
  * ordered minus the stock already on hand (unbatched + batches).
- * Edit mode handles a single receipt; once stock from it has been drawn only the date and note can change.
+ * Cost per unit (LKR) + wholesale/retail per row (Phase 6): shown and required only with `manage_cost_prices`;
+ * others save without it and the receipt shows "Cost missing".
+ * Edit mode handles a single receipt; once stock from it has been drawn only the date and note can change. The cost
+ * is edited on the receipt page, not here.
  */
 export function StockReceiptSheet({
   open,
@@ -80,10 +93,12 @@ export function StockReceiptSheet({
   const queryClient = useQueryClient();
   const { can } = usePermissions();
   const canAddSupplier = can("manage_suppliers") || can("receive_stock");
+  // Cost columns on new deliveries only (edit mode changes the cost on the receipt page).
+  const withCost = can("manage_cost_prices") && !isEdit;
   const [supplierSheetOpen, setSupplierSheetOpen] = useState(false);
 
   const { register, control, handleSubmit, reset, setValue, formState } = useForm<StockReceiptCreateInput>({
-    resolver: zodResolver(stockReceiptCreateSchema),
+    resolver: zodResolver(withCost ? stockReceiptCreateWithCostSchema : stockReceiptCreateSchema),
     defaultValues: toFormValues(receipt, defaults),
   });
   const { errors } = formState;
@@ -155,7 +170,11 @@ export function StockReceiptSheet({
     const order = data.find((o) => o.id === defaults.orderId);
     if (!order) return;
     const short = order.lines
-      .map((l) => ({ productId: l.productId, quantity: l.ordered - (productById.get(l.productId)?.totalStock ?? 0) }))
+      .map((l) => ({
+        ...emptyRow,
+        productId: l.productId,
+        quantity: l.ordered - (productById.get(l.productId)?.totalStock ?? 0),
+      }))
       .filter((r) => r.quantity > 0);
     if (short.length === 0) toast.info(`There is already enough stock for ${order.orderNumber}`);
     else replace(short);
@@ -176,12 +195,17 @@ export function StockReceiptSheet({
         });
         return 1;
       }
-      const res = await api.post<{ receipts: { receiptNumber: string }[] }>("/api/stock-receipts", { ...values, receivedAt });
+      const res = await api.post<{ receipts: { receiptNumber: string; costMissing: boolean }[] }>("/api/stock-receipts", {
+        ...values,
+        rows: values.rows.map((r) => (withCost ? r : { ...r, costPriceLkr: null, costPriceType: "" })),
+        receivedAt,
+      });
       return res.receipts.length;
     },
     onSuccess: (n) => {
       if (isEdit) toast.success(`${receipt.receiptNumber} updated`);
       else toast.success(n === 1 ? "Delivery recorded" : `${n} receipts recorded`);
+      if (!isEdit && !withCost) toast.info("Saved without cost — someone with the cost permission can add it later.");
       for (const key of ["stock-receipts", "products", "orders", "dashboard"]) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
@@ -206,7 +230,9 @@ export function StockReceiptSheet({
             ? drawn
               ? "Stock from this delivery has been used — only the date and note can change."
               : "Nothing has been used from this delivery yet, so everything can change."
-            : "Record what arrived from the supplier. Each row gets its own GRN. Batch number, dates and price come later, at packing."
+            : withCost
+              ? "Type the delivery from the warehouse book, with the cost per unit. Each row gets its own GRN. Batch number and dates come later, at packing."
+              : "Record what arrived from the supplier. Each row gets its own GRN. Batch number and dates come later, at packing."
         }
         formId="stock-receipt-form"
         onSubmit={handleSubmit((values) => save.mutate(values))}
@@ -266,13 +292,21 @@ export function StockReceiptSheet({
           </div>
 
           <div className="overflow-x-auto rounded-md border">
-            <table className="w-full min-w-[760px] text-sm">
+            <table className={withCost ? "w-full min-w-[1040px] text-sm" : "w-full min-w-[760px] text-sm"}>
               <thead className="bg-muted text-xs text-text-secondary">
                 <tr>
                   <th className="px-2 py-1.5 text-left font-medium">Product *</th>
                   <th className="w-56 px-2 py-1.5 text-left font-medium">Needed</th>
                   <th className="w-32 px-2 py-1.5 text-left font-medium">Quantity *</th>
                   <th className="w-20 px-2 py-1.5 text-left font-medium">Unit</th>
+                  {withCost && (
+                    <>
+                      <th className="w-36 px-2 py-1.5 text-left font-medium text-warning-text" title="Internal — not printed">
+                        Cost / unit (LKR) *
+                      </th>
+                      <th className="w-44 px-2 py-1.5 text-left font-medium text-warning-text">Wholesale / Retail *</th>
+                    </>
+                  )}
                   {!isEdit && <th className="w-10" />}
                 </tr>
               </thead>
@@ -341,6 +375,44 @@ export function StockReceiptSheet({
                         {rowErr?.quantity && <p className="mt-1 text-xs text-destructive">{rowErr.quantity.message}</p>}
                       </td>
                       <td className="px-2 py-1.5 pt-3 text-text-secondary">{product?.unit ?? "—"}</td>
+                      {withCost && (
+                        <>
+                          <td className="px-2 py-1.5">
+                            <Input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              inputMode="decimal"
+                              className="font-mono"
+                              aria-label={`Cost per unit in LKR, row ${index + 1}`}
+                              aria-invalid={!!rowErr?.costPriceLkr || undefined}
+                              {...register(`rows.${index}.costPriceLkr`, {
+                                setValueAs: (v: unknown) => (v === "" || v === null || v === undefined ? null : Number(v)),
+                              })}
+                            />
+                            {rowErr?.costPriceLkr && (
+                              <p className="mt-1 text-xs text-destructive">{rowErr.costPriceLkr.message}</p>
+                            )}
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <Controller
+                              control={control}
+                              name={`rows.${index}.costPriceType`}
+                              render={({ field: f }) => (
+                                <PriceTypeToggle
+                                  value={f.value}
+                                  onChange={f.onChange}
+                                  label={`Price type, row ${index + 1}`}
+                                  invalid={!!rowErr?.costPriceType}
+                                />
+                              )}
+                            />
+                            {rowErr?.costPriceType && (
+                              <p className="mt-1 text-xs text-destructive">{rowErr.costPriceType.message}</p>
+                            )}
+                          </td>
+                        </>
+                      )}
                       {!isEdit && (
                         <td className="px-1 py-1.5">
                           <Button
@@ -366,7 +438,7 @@ export function StockReceiptSheet({
                       {fields.length} rows · {fields.length} GRNs will be recorded
                     </td>
                     <td className="px-2 py-1.5 font-mono">{totalQty.toLocaleString()}</td>
-                    <td colSpan={2} />
+                    <td colSpan={withCost ? 4 : 2} />
                   </tr>
                 </tfoot>
               )}

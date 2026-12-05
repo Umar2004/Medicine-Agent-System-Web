@@ -26,7 +26,6 @@ import {
 } from "@/lib/documents";
 import { centsToDecimal, lineTotalCents, toCents } from "@/lib/money";
 import { nextProformaNumber } from "@/lib/number-generator";
-import { lineCostValues, visibleItemCosts } from "@/lib/line-costs";
 import { emptyToNull, type DocumentInput, type QuotationCreateInput } from "@/lib/validations";
 
 /** Sidebar pages whose users may read quotation data (read access = sidebar visibility). */
@@ -82,12 +81,11 @@ export function quotationListQuery() {
     .leftJoin(itemStats, eq(itemStats.quotationId, quotations.id));
 }
 
-/** Full quotation for the view/edit pages. companyId=null → any company (owner "All companies"). */
 /**
- * `costs`: whether the viewer may see the internal line costs (`manage_cost_prices`). Required so every
- * caller decides; PDF builders pass false.
+ * Full quotation for the view/edit pages. companyId=null → any company (owner "All companies").
+ * No cost on QT lines since Phase 6 (cost is recorded at receiving; the old columns are not read).
  */
-export async function getQuotationDetail(id: string, companyId: string | null, { costs }: { costs: boolean }) {
+export async function getQuotationDetail(id: string, companyId: string | null) {
   const [q] = await db
     .select()
     .from(quotations)
@@ -116,8 +114,6 @@ export async function getQuotationDetail(id: string, companyId: string | null, {
         unit: quotationItems.unit,
         sellingPriceUsd: sql<number>`${quotationItems.sellingPriceUsd}::float8`,
         totalUsd: sql<number>`${quotationItems.totalUsd}::float8`,
-        costPriceLkr: sql<number | null>`${quotationItems.costPriceLkr}::float8`,
-        costPriceType: quotationItems.costPriceType,
         sortOrder: quotationItems.sortOrder,
       })
       .from(quotationItems)
@@ -186,7 +182,7 @@ export async function getQuotationDetail(id: string, companyId: string | null, {
     itemsTotal: Math.round(itemsTotal * 100) / 100,
     createdAt: q.createdAt,
     updatedAt: q.updatedAt,
-    items: visibleItemCosts(items, costs),
+    items,
   };
 }
 export type QuotationDetail = NonNullable<Awaited<ReturnType<typeof getQuotationDetail>>>;
@@ -223,7 +219,6 @@ export async function insertQuotationItems(tx: Transaction, quotationId: string,
       unit: emptyToNull(item.unit),
       sellingPriceUsd: item.sellingPriceUsd.toFixed(2),
       totalUsd: centsToDecimal(lineTotalCents(item.quantity, item.sellingPriceUsd)),
-      ...lineCostValues(item),
       sortOrder: index,
     })),
   );
@@ -377,8 +372,6 @@ export async function convertQuotationToPI(
       unit: i.unit,
       sellingPriceUsd: i.sellingPriceUsd,
       totalUsd: i.totalUsd,
-      costPriceLkr: i.costPriceLkr,
-      costPriceType: i.costPriceType,
       batchId: null,
       sortOrder: i.sortOrder,
     })),

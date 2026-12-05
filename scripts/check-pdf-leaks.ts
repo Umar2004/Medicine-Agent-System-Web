@@ -3,9 +3,10 @@
 // For each document it builds the exact HTML Puppeteer would print (src/lib/pdf-documents.ts → pdfHtml, the
 // step before Chrome) plus the footer label, and fails if that contains:
 //   - "LKR" (any case, as a word) or "GRN-"
-//   - any cost value of the document (QT/PI line costs, CI supplier_price_lkr, legacy batch cost_price of the
-//     assigned batches) written as 1234.50 or 1,234.50 — unless the same amount is one of the document's own
-//     printed figures (a USD price/total, freight, weight…), which is a coincidence, not a leak
+//   - any cost value of the document (old QT/PI line costs, CI supplier_price_lkr, batch cost_price of the
+//     assigned batches, and — Phase 6 — the delivery cost of every stock receipt of the document's products)
+//     written as 1234.50 or 1,234.50 — unless the same amount is one of the document's own printed figures
+//     (a USD price/total, freight, weight…), which is a coincidence, not a leak
 //   - the name of any supplier (suppliers are shared across companies) — unless that
 //     word is also one of the document's own customer / product / manufacturer / party names
 //
@@ -109,9 +110,9 @@ async function main() {
    * Names the document legitimately prints (customer, consignee/notify/ordering, products, manufacturers). A supplier
    * name that is also one of these (test data like a supplier and a product both called "test") is a coincidence.
    */
-  async function ownNames(kind: Kind, id: string): Promise<string> {
-    const items =
-      kind === "quotation"
+  /** Product ids on the document. */
+  function productsOf(kind: Kind, id: string): ReturnType<typeof sql> {
+    return kind === "quotation"
         ? sql`select product_id from app.quotation_items where quotation_id = ${id}::uuid`
         : kind === "order" || kind === "preview"
           ? sql`select product_id from app.order_items where order_id = ${id}::uuid`
@@ -119,6 +120,10 @@ async function main() {
             ? sql`select product_id from app.invoice_items where invoice_id = ${id}::uuid`
             : sql`select ii.product_id from app.invoice_items ii join app.packing_lists p on p.invoice_id = ii.invoice_id
                   where p.id = ${id}::uuid`;
+  }
+
+  async function ownNames(kind: Kind, id: string): Promise<string> {
+    const items = productsOf(kind, id);
     const customer =
       kind === "quotation"
         ? sql`select customer_id from app.quotations where id = ${id}::uuid`
@@ -174,7 +179,13 @@ async function main() {
     const companyId = String(found[0].company_id);
     // Suppliers are shared (Phase 3): every supplier name is forbidden on every document.
     const companySuppliers = await rows(sql`select name from app.suppliers`);
-    const costs = [...new Set(found.map((r) => r.cost).filter((c) => c !== null).map(Number))].filter((c) => c > 0);
+    // Delivery costs (Phase 6) of every receipt of the document's products — the source of batch and invoice costs.
+    const receiptCosts = await rows(sql`
+      select distinct cost_price_lkr as cost from app.stock_receipts
+      where cost_price_lkr is not null and product_id in (${productsOf(kind, id)})`);
+    const costs = [
+      ...new Set([...found, ...receiptCosts].map((r) => r.cost).filter((c) => c !== null).map(Number)),
+    ].filter((c) => c > 0);
     const suppliers = [
       ...new Set(
         [...companySuppliers.map((r) => r.name), ...found.map((r) => r.batch_supplier)]

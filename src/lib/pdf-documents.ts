@@ -28,7 +28,7 @@ export interface PdfDocument {
 }
 
 export async function quotationPdf(id: string, companyId: string | null): Promise<PdfDocument | null> {
-  const q = await getQuotationDetail(id, companyId, { costs: false });
+  const q = await getQuotationDetail(id, companyId);
   if (!q) return null;
 
   const company = await getCompanyProfile(q.companyId);
@@ -77,7 +77,7 @@ export async function quotationPdf(id: string, companyId: string | null): Promis
 }
 
 export async function proformaPdf(id: string, companyId: string | null): Promise<PdfDocument | null> {
-  const order = await getOrderDetail(id, companyId, { costs: false });
+  const order = await getOrderDetail(id, companyId);
   if (!order) return null;
 
   // Before batches: one row per PI line. After batch assignment the PI prints one row per batch
@@ -153,7 +153,7 @@ export async function proformaPdf(id: string, companyId: string | null): Promise
  */
 export async function invoicePreviewPdf(id: string, companyId: string | null): Promise<PdfDocument | null> {
   const [detail, [row]] = await Promise.all([
-    getOrderDetail(id, companyId, { costs: false }),
+    getOrderDetail(id, companyId),
     db
       .select({ order: orders, customer: customers })
       .from(orders)

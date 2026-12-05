@@ -18,7 +18,6 @@ import {
 } from "@/lib/quotations";
 import { getRequestMeta } from "@/lib/request-meta";
 import { createQuotationSchema } from "@/lib/validations";
-import { allowedLineCosts, canManageCosts } from "@/lib/line-costs";
 
 type Params = { id: string };
 
@@ -28,7 +27,7 @@ export const GET = handler<Params>(async (req, { params }) => {
   const companyId = await resolveCompany(req, user);
   await requireAnyModule(user, QUOTATION_READ_ROUTES, { meta: getRequestMeta(req), companyId });
 
-  const detail = await getQuotationDetail(id, companyId, { costs: await canManageCosts(user) });
+  const detail = await getQuotationDetail(id, companyId);
   if (!detail) throw errors.notFound("Quotation");
   return ok(detail);
 });
@@ -56,7 +55,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
 
   const input = await parseBody(req, createQuotationSchema);
   await assertQuotationRefs(companyId, input);
-  const before = await getQuotationDetail(id, companyId, { costs: await canManageCosts(user) });
+  const before = await getQuotationDetail(id, companyId);
 
   const revision = await db.transaction(async (tx) => {
     const q = await lockQuotation(tx, id, companyId, QUOTATION_EDITABLE_STATUSES);
@@ -65,8 +64,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
     }
     const next = AFTER_EDIT[q.status];
     const oldItems = await tx.select().from(quotationItems).where(eq(quotationItems.quotationId, id));
-    // Users without manage_cost_prices never see costs, so their save keeps the stored ones.
-    const items = await allowedLineCosts(user, input.items, oldItems);
+    const items = input.items;
     const revisionNumber = next.newRevision ? q.revisionNumber + 1 : q.revisionNumber;
 
     await tx
@@ -81,7 +79,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
     return next.newRevision ? { revisionNumber, summary } : null;
   });
 
-  const after = await getQuotationDetail(id, companyId, { costs: await canManageCosts(user) });
+  const after = await getQuotationDetail(id, companyId);
   auditLog({
     user,
     companyId,
@@ -114,7 +112,7 @@ export const DELETE = handler<Params>(async (req, { params }) => {
   const companyId = await requireCompany(req, user);
   await requirePermission(user, "manage_quotations", { meta, companyId });
 
-  const before = await getQuotationDetail(id, companyId, { costs: await canManageCosts(user) });
+  const before = await getQuotationDetail(id, companyId);
   await db.transaction(async (tx) => {
     await lockQuotation(tx, id, companyId, ["draft"]);
     await tx.update(quotations).set({ isDeleted: true, updatedAt: new Date() }).where(eq(quotations.id, id));

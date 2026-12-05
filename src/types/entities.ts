@@ -11,21 +11,12 @@ import type {
 } from "@/lib/constants";
 
 /**
- * Internal line cost (LKR) — present only in responses to users with `manage_cost_prices`
- * (the server removes the keys otherwise). Never printed.
+ * Internal cost per unit (LKR) on invoice lines — the batch's delivery cost at finalize. Present only in responses to
+ * users with `manage_cost_prices` (the server removes the keys otherwise). Never printed.
  */
 export interface LineCostFields {
   costPriceLkr?: number | null;
   costPriceType?: PriceType | null;
-}
-
-/** GET /api/products/[id]/last-cost */
-export interface LastCost {
-  costPriceLkr: number;
-  costPriceType: PriceType | null;
-  source: "quotation" | "order" | "supplier_price";
-  reference: string;
-  date: string;
 }
 
 export type { DocumentSection, OrderDocumentType, OrderStatus, QuotationStatus, SectionEnforcement };
@@ -118,7 +109,8 @@ export interface SupplierPriceSummary {
 export interface SupplierPriceComparison {
   supplierId: string;
   supplierName: string;
-  companyName: string;
+  /** NULL for delivery costs (shared across companies). */
+  companyName: string | null;
   priceType: string | null;
   priceLkr: number;
   previousPriceLkr: number | null;
@@ -136,9 +128,12 @@ export interface SupplierPriceRecord {
   source: SupplierPriceSource | null;
   orderId: string | null;
   orderNumber: string | null;
+  /** The delivery the price came from (source stock_receipt). */
+  receiptId: string | null;
+  receiptNumber: string | null;
   supplierName: string;
   supplierDeleted: boolean;
-  companyName: string;
+  companyName: string | null;
 }
 
 export interface Product {
@@ -180,6 +175,9 @@ export interface StockReceipt {
   quantityRemaining: number;
   receivedAt: string;
   notes: string | null;
+  /** Cost per unit (LKR) + type — present only for users with manage_cost_prices; null = "Cost missing". */
+  costPriceLkr?: number | null;
+  costPriceType?: PriceType | null;
   createdBy: string | null;
   createdByName: string | null;
   createdAt: string;
@@ -370,7 +368,7 @@ export interface BankSummary {
   otherDetails: string | null;
 }
 
-export interface OrderItemDetail extends LineCostFields {
+export interface OrderItemDetail {
   id: string;
   productId: string;
   productNumber: string;
@@ -498,7 +496,7 @@ export interface QuotationListItem {
 }
 
 /** A quotation line — never has a batch (quotations don't touch inventory). */
-export interface QuotationItem extends LineCostFields {
+export interface QuotationItem {
   id: string;
   productId: string;
   productNumber: string;

@@ -127,7 +127,7 @@ export function BatchFormSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={isEdit ? `Edit batch ${batch.batchNumber}` : "Receive stock — new batch"}
-      description="Batches are shared by all companies. Cost price is what the company paid (LKR)."
+      description="Batches are shared by all companies. A batch's cost comes from the deliveries it was made from."
       formId="batch-form"
       onSubmit={onSubmit}
       submitLabel={isEdit ? "Save changes" : "Add batch"}

@@ -8,7 +8,8 @@ import type { SessionUser } from "@/lib/jwt";
 /**
  * Stock receipts (GRNs) — SHARED like products, batches and suppliers (no company). Only the optional
  * "received for" order belongs to a company; its number is shown only to users who can access that company.
- * Internal data: supplier, GRN number and received date never appear on any PDF.
+ * Internal data: supplier, GRN number, received date and cost never appear on any PDF. The cost per unit (Phase 6)
+ * is shown and set only with `manage_cost_prices` (`receiptCostVisibility`).
  */
 
 /** Pages whose users read receipts: the receipts page itself, product detail (stock section) and the PI page. */
@@ -35,6 +36,8 @@ export const stockReceiptColumns = {
   quantityRemaining: stockReceipts.quantityRemaining,
   receivedAt: stockReceipts.receivedAt,
   notes: stockReceipts.notes,
+  costPriceLkr: sql<number | null>`${stockReceipts.costPriceLkr}::float8`,
+  costPriceType: stockReceipts.costPriceType,
   createdBy: stockReceipts.createdBy,
   createdByName: users.fullName,
   createdAt: stockReceipts.createdAt,
@@ -61,6 +64,23 @@ export async function orderVisibility(user: SessionUser): Promise<(row: ReceiptR
     row.orderCompanyId && !allowed.has(row.orderCompanyId)
       ? { ...row, orderId: null, orderNumber: null, orderCompanyId: null }
       : row;
+}
+
+/** A receipt row as a viewer may see it: without the cost fields unless they hold `manage_cost_prices`. */
+export type VisibleReceipt<T extends { costPriceLkr: number | null; costPriceType: unknown }> = Omit<
+  T,
+  "costPriceLkr" | "costPriceType"
+> &
+  Partial<Pick<T, "costPriceLkr" | "costPriceType">>;
+
+export function receiptCostVisibility(costs: boolean) {
+  return <T extends { costPriceLkr: number | null; costPriceType: unknown }>(row: T): VisibleReceipt<T> => {
+    if (costs) return row;
+    const copy: VisibleReceipt<T> = { ...row };
+    delete copy.costPriceLkr;
+    delete copy.costPriceType;
+    return copy;
+  };
 }
 
 export async function findStockReceipt(id: string) {
@@ -203,4 +223,69 @@ export async function receivableOrders(user: SessionUser): Promise<ReceivableOrd
     approvedAt: r.approved_at ? new Date(String(r.approved_at)).toISOString() : null,
     lines: lines.get(String(r.id)) ?? [],
   }));
+}
+
+// ---------- Cost (Phase 6, audit/08 §13.4) ----------
+
+/**
+ * Keeps each receipt's supplier price history row in step with the receipt (one row per receipt, `source =
+ * 'stock_receipt'`, no company — stock and suppliers are shared): written when it has a cost, updated when the cost,
+ * supplier, product or date changes, removed when the cost is cleared or the receipt deleted. Two queries for any
+ * number of receipts.
+ */
+export async function syncReceiptPrices(tx: Transaction, receiptIds: string[]): Promise<void> {
+  const ids = [...new Set(receiptIds)];
+  if (ids.length === 0) return;
+  const list = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
+  await tx.execute(sql`
+    delete from app.supplier_price_history h
+    using app.stock_receipts r
+    where h.receipt_id = r.id and r.id in (${list}) and (r.is_deleted or r.cost_price_lkr is null)`);
+  await tx.execute(sql`
+    insert into app.supplier_price_history
+      (supplier_id, product_id, company_id, price_lkr, price_type, recorded_at, source, order_id, notes, receipt_id)
+    select r.supplier_id, r.product_id, null, r.cost_price_lkr, r.cost_price_type, r.received_at, 'stock_receipt', null,
+           r.receipt_number || ' · ' || to_char(r.quantity_received, 'FM999,999,999') || coalesce(' ' || p.unit, '') || ' received',
+           r.id
+    from app.stock_receipts r
+    join app.products p on p.id = r.product_id
+    where r.id in (${list}) and r.is_deleted = false and r.cost_price_lkr is not null
+    on conflict (receipt_id) where receipt_id is not null do update
+      set supplier_id = excluded.supplier_id, product_id = excluded.product_id, price_lkr = excluded.price_lkr,
+          price_type = excluded.price_type, recorded_at = excluded.recorded_at, notes = excluded.notes`);
+}
+
+/** Batches made or topped up from a receipt (its batch_intakes). */
+export async function batchesFedBy(tx: Transaction, receiptId: string): Promise<string[]> {
+  const rows = await rowsOf<{ batch_id: string }>(
+    sql`select distinct batch_id from app.batch_intakes where receipt_id = ${receiptId}::uuid`,
+    tx,
+  );
+  return rows.map((r) => String(r.batch_id));
+}
+
+/**
+ * Batch cost = weighted average of its intakes' receipt costs (audit/08 §13.4): Σ(intake qty × receipt cost) /
+ * Σ(intake qty with a cost). Intakes from receipts without a cost are left out; none costed → NULL. The price type is
+ * the latest costed intake's. Only batches with intakes are touched — older batches keep their legacy cost.
+ * Internal only (`product_batches.cost_price` / `price_type`), copied to invoice lines at finalize.
+ */
+export async function recomputeBatchCosts(tx: Transaction, batchIds: string[]): Promise<void> {
+  const ids = [...new Set(batchIds)];
+  if (ids.length === 0) return;
+  await tx.execute(sql`
+    update app.product_batches b
+    set cost_price = s.avg_cost, price_type = s.price_type
+    from (
+      select bi.batch_id,
+             round(sum(bi.quantity * r.cost_price_lkr) filter (where r.cost_price_lkr is not null)
+                   / nullif(sum(bi.quantity) filter (where r.cost_price_lkr is not null), 0), 2) as avg_cost,
+             (array_agg(r.cost_price_type order by bi.created_at desc, bi.id desc)
+                filter (where r.cost_price_lkr is not null))[1] as price_type
+      from app.batch_intakes bi
+      join app.stock_receipts r on r.id = bi.receipt_id
+      where bi.batch_id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
+      group by bi.batch_id
+    ) s
+    where b.id = s.batch_id`);
 }

@@ -8,7 +8,6 @@ import { ACTION_TYPES } from "@/lib/constants";
 import { orderActionContext } from "@/lib/order-actions";
 import { getOrderDetail } from "@/lib/orders";
 import { assignBatchesSchema } from "@/lib/validations";
-import { canManageCosts } from "@/lib/line-costs";
 
 /**
  * Warehouse assigns batches to a confirmed PI (CLAUDE.md §7.2 step 4, §7.8):
@@ -21,7 +20,7 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
   const { id, user, meta, companyId } = await orderActionContext(req, params, "approve_orders");
   const { allocations } = await parseBody(req, assignBatchesSchema);
 
-  const { deducted, restored, intakeSummaries, historyRows } = await db.transaction((tx) =>
+  const { deducted, restored, intakeSummaries } = await db.transaction((tx) =>
     applyBatchAssignment(tx, id, companyId, allocations, user.id),
   );
 
@@ -58,7 +57,6 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
       ...(restored.length ? { edited: true, restored } : {}),
       deducted,
       fromReceived: intakeSummaries.map((b) => ({ batchNumber: b.batchNumber, created: b.created, draws: b.draws })),
-      supplierPriceRows: historyRows,
     },
     meta,
   });
@@ -74,5 +72,5 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
       meta,
     });
   }
-  return ok({ ...(await getOrderDetail(id, companyId, { costs: await canManageCosts(user) })), lowStock });
+  return ok({ ...(await getOrderDetail(id, companyId)), lowStock });
 });

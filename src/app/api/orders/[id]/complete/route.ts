@@ -5,7 +5,6 @@ import { auditLog } from "@/lib/audit";
 import { ACTION_TYPES } from "@/lib/constants";
 import { orderActionContext } from "@/lib/order-actions";
 import { getOrderDetail, lockOrder } from "@/lib/orders";
-import { canManageCosts } from "@/lib/line-costs";
 
 /** Manual close after payment (CLAUDE.md §7.2 step 6): invoiced → completed, the invoice must be issued. */
 export const POST = handler<{ id: string }>(async (req, { params }) => {
@@ -23,5 +22,5 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
   });
 
   auditLog({ user, companyId, actionType: ACTION_TYPES.ORDER_COMPLETED, entityName: "Order", entityId: id, meta });
-  return ok(await getOrderDetail(id, companyId, { costs: await canManageCosts(user) }));
+  return ok(await getOrderDetail(id, companyId));
 });

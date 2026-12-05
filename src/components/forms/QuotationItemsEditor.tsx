@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock, PackagePlus, Trash2 } from "lucide-react";
+import { PackagePlus, Trash2 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   Controller,
@@ -19,15 +19,11 @@ import { ProductPickerPanel } from "@/components/forms/ProductPickerPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { useCompany } from "@/hooks/use-company";
-import { usePermissions } from "@/hooks/use-permissions";
 import { api } from "@/lib/api-client";
-import { PRICE_TYPES, type PriceType } from "@/lib/constants";
-import { formatDate, formatLkr, formatUsd } from "@/lib/format";
+import { formatDate, formatUsd } from "@/lib/format";
 import { lineTotalCents } from "@/lib/money";
 import type { QuotationCreateInput } from "@/lib/validations/quotations";
-import { cn } from "@/lib/utils";
-import type { LastCost, LastQuotedPrice, Product, ProductOption } from "@/types/entities";
+import type { LastQuotedPrice, Product, ProductOption } from "@/types/entities";
 
 export const emptyLine: QuotationCreateInput["items"][number] = {
   productId: "",
@@ -36,16 +32,6 @@ export const emptyLine: QuotationCreateInput["items"][number] = {
   quantity: 1,
   unit: "",
   sellingPriceUsd: 0,
-  costPriceLkr: null,
-  costPriceType: "",
-};
-
-const PRICE_TYPE_LABELS: Record<PriceType, string> = { wholesale: "Wholesale", retail: "Retail" };
-
-const LAST_COST_SOURCE: Record<LastCost["source"], string> = {
-  quotation: "last quotation",
-  order: "last PI",
-  supplier_price: "supplier price",
 };
 
 /** Matches the `items` max in documentFieldsSchema. */
@@ -81,9 +67,6 @@ export function QuotationItemsEditor({
   documentLabel?: string;
 }) {
   const queryClient = useQueryClient();
-  const { companyId } = useCompany();
-  // Internal cost strip (audit/08 §6.7): only with manage_cost_prices. The server ignores costs sent without it.
-  const canCost = usePermissions().can("manage_cost_prices");
   const { fields, append, remove } = useFieldArray({ control, name: "items" });
   const items = useWatch({ control, name: "items" });
   // Print options (set on the Products step): a switched-off column is hidden here and not required.
@@ -145,32 +128,6 @@ export function QuotationItemsEditor({
     }
     scrollTo.current = index;
     void loadLastPrice(index, product.id);
-    if (canCost) void loadLastCost(index, product.id);
-  }
-
-  // Cost auto-fill: the product's newest cost on a QT/PI line in this company, else its newest supplier price.
-  const [costHints, setCostHints] = useState<Record<string, string>>({});
-  async function loadLastCost(index: number, productId: string) {
-    const last = await queryClient
-      .fetchQuery({
-        queryKey: ["last-cost", companyId, productId],
-        queryFn: () => api.get<LastCost | null>(`/api/products/${productId}/last-cost`),
-        staleTime: 60_000,
-      })
-      .catch(() => null);
-    setCostHints((h) => ({
-      ...h,
-      [productId]: last
-        ? `From ${LAST_COST_SOURCE[last.source]} ${last.reference} · ${formatDate(last.date)}`
-        : "No earlier cost for this product",
-    }));
-    // The line may have been removed/reordered or costed by hand while we waited.
-    const line = getValues(`items.${index}`);
-    if (!last || line?.productId !== productId || line.costPriceLkr !== null) return;
-    setValue(`items.${index}.costPriceLkr`, last.costPriceLkr, { shouldDirty: true });
-    if (!line.costPriceType && last.costPriceType) {
-      setValue(`items.${index}.costPriceType`, last.costPriceType, { shouldDirty: true });
-    }
   }
 
   // CLAUDE.md §7.1: existing customer → auto-load last quoted price (from quotations OR PIs,
@@ -263,7 +220,7 @@ export function QuotationItemsEditor({
                       if (el) rowRefs.current.set(index, el);
                       else rowRefs.current.delete(index);
                     }}
-                    className={cn("scroll-mt-10 scroll-mb-12 border-t align-top", canCost && line?.productId && "[&>td]:pb-1")}
+                    className="scroll-mt-10 scroll-mb-12 border-t align-top"
                   >
                     <td className="px-2 py-2.5 font-mono text-xs text-text-muted">{index + 1}</td>
                     <td className="px-2 py-2">
@@ -356,20 +313,6 @@ export function QuotationItemsEditor({
                       </Button>
                     </td>
                   </tr>
-                  {canCost && line?.productId && (
-                    <tr>
-                      <td />
-                      <td colSpan={columnCount - 1} className="px-2 pb-2.5">
-                        <CostStrip
-                          index={index}
-                          control={control}
-                          register={register}
-                          error={err?.costPriceLkr?.message}
-                          hint={costHints[line.productId]}
-                        />
-                      </td>
-                    </tr>
-                  )}
                   </Fragment>
                 );
               })}
@@ -407,72 +350,3 @@ export function QuotationItemsEditor({
   );
 }
 
-/** Per-line internal cost: Cost (LKR) + Wholesale/Retail. Never printed (amber "Internal" strip). */
-function CostStrip({
-  index,
-  control,
-  register,
-  error,
-  hint,
-}: {
-  index: number;
-  control: Control<QuotationCreateInput>;
-  register: UseFormRegister<QuotationCreateInput>;
-  error?: string;
-  hint?: string;
-}) {
-  const [cost, type] = useWatch({ control, name: [`items.${index}.costPriceLkr`, `items.${index}.costPriceType`] });
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-r-md border-l-2 border-warning bg-warning/10 px-3 py-2">
-      <span className="flex items-center gap-1 text-xs font-medium text-warning-text">
-        <Lock className="size-3" />
-        Internal — not printed
-      </span>
-      <label className="flex items-center gap-2 text-xs text-text-secondary">
-        Cost (LKR)
-        <Input
-          type="number"
-          min={0}
-          step="0.01"
-          placeholder="0.00"
-          className="h-8 w-32 bg-card font-mono"
-          aria-label={`Cost in LKR, line ${index + 1}`}
-          aria-invalid={!!error || undefined}
-          {...register(`items.${index}.costPriceLkr`, {
-            setValueAs: (v: unknown) => (v === "" || v === null || v === undefined ? null : Number(v)),
-          })}
-        />
-      </label>
-      <Controller
-        control={control}
-        name={`items.${index}.costPriceType`}
-        render={({ field }) => (
-          <div role="radiogroup" aria-label={`Price type, line ${index + 1}`} className="flex rounded-md border bg-card p-0.5">
-            {PRICE_TYPES.map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="radio"
-                aria-checked={field.value === t}
-                onClick={() => field.onChange(field.value === t ? "" : t)}
-                className={cn(
-                  "rounded px-2.5 py-1 text-xs transition-colors",
-                  field.value === t ? "bg-primary text-primary-foreground" : "text-text-secondary hover:bg-muted",
-                )}
-              >
-                {PRICE_TYPE_LABELS[t]}
-              </button>
-            ))}
-          </div>
-        )}
-      />
-      <span className="text-xs text-text-muted">
-        {cost !== null && cost !== undefined && !Number.isNaN(cost)
-          ? `Cost ${formatLkr(cost)}${type ? ` · ${type}` : ""}`
-          : "No cost yet — needed before the PI is confirmed"}
-        {hint && <span className="block text-[11px]">{hint}</span>}
-      </span>
-      {error && <p className="w-full text-xs text-destructive">{error}</p>}
-    </div>
-  );
-}

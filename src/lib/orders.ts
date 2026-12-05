@@ -14,7 +14,6 @@ import {
   products,
   quotations,
   signatures,
-  supplierPriceHistory,
   type Transaction,
 } from "@/db";
 import { errors } from "@/lib/api";
@@ -28,7 +27,6 @@ import {
 } from "@/lib/documents";
 import { centsToDecimal, lineTotalCents } from "@/lib/money";
 import { lastQuotedPrice } from "@/lib/quotations";
-import { lineCostValues, visibleItemCosts } from "@/lib/line-costs";
 import { emptyToNull, type DocumentInput } from "@/lib/validations";
 import type { PartyFieldsInput } from "@/lib/validations/orders";
 
@@ -83,12 +81,11 @@ export function orderListQuery() {
     .leftJoin(itemStats, eq(itemStats.orderId, orders.id));
 }
 
-/** Full order for the view/edit pages. companyId=null → any company (owner "All companies"). */
 /**
- * `costs`: whether the viewer may see the internal line costs (`manage_cost_prices`). Required so every
- * caller decides; PDF builders pass false.
+ * Full order for the view/edit pages. companyId=null → any company (owner "All companies").
+ * No cost on PI lines since Phase 6 (cost is recorded at receiving; the old columns are not read).
  */
-export async function getOrderDetail(id: string, companyId: string | null, { costs }: { costs: boolean }) {
+export async function getOrderDetail(id: string, companyId: string | null) {
   const [order] = await db
     .select()
     .from(orders)
@@ -121,8 +118,6 @@ export async function getOrderDetail(id: string, companyId: string | null, { cos
         unit: orderItems.unit,
         sellingPriceUsd: sql<number>`${orderItems.sellingPriceUsd}::float8`,
         totalUsd: sql<number>`${orderItems.totalUsd}::float8`,
-        costPriceLkr: sql<number | null>`${orderItems.costPriceLkr}::float8`,
-        costPriceType: orderItems.costPriceType,
         batchId: orderItems.batchId,
         batchNumber: productBatches.batchNumber,
         batchMfd: productBatches.mfd,
@@ -216,7 +211,7 @@ export async function getOrderDetail(id: string, companyId: string | null, { cos
     orderingPhone: order.orderingPhone,
     signatureId: order.signatureId,
     signature,
-    items: visibleItemCosts(items, costs),
+    items,
     invoices: invoiceRows,
     activeInvoice: invoiceRows.find((i) => i.status !== "cancelled") ?? null,
   };
@@ -311,7 +306,6 @@ export async function insertOrderItems(tx: Transaction, orderId: string, items: 
       unit: emptyToNull(item.unit),
       sellingPriceUsd: item.sellingPriceUsd.toFixed(2),
       totalUsd: centsToDecimal(lineTotalCents(item.quantity, item.sellingPriceUsd)),
-      ...lineCostValues(item),
       batchId: null,
       sortOrder: index,
     })),
@@ -342,11 +336,8 @@ export async function releaseBatches(tx: Transaction, orderId: string): Promise<
       .where(eq(productBatches.id, batchId));
   }
 
-  // The supplier prices this assignment recorded go with it (re-created on re-assign). Intakes stay: the batches
-  // are real (audit/08 §6.5).
-  await tx
-    .delete(supplierPriceHistory)
-    .where(and(eq(supplierPriceHistory.orderId, orderId), eq(supplierPriceHistory.source, "batch_assigned")));
+  // Intakes stay: the batches are real (audit/08 §6.5). Supplier prices are recorded per delivery (Phase 6), so
+  // nothing to undo there.
 
   // Merge lines that were split across batches back into one quotation line each.
   const groups = new Map<number, typeof lines>();
