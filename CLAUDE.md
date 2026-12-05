@@ -283,7 +283,8 @@ SHARED (No company scope — one physical warehouse):
   ├── product_batches
   ├── manufacturers
   ├── suppliers                             (shared since Phase 3; legacy company_id column unused)
-  └── stock_receipts                        (Phase 4 — warehouse delivery book, GRN-…)
+  ├── stock_receipts                        (Phase 4 — warehouse delivery book, GRN-…)
+  └── batch_intakes                         (Phase 5 — received stock → batch, per receipt; order_id = the packing PI)
 
 COMPANY-SCOPED (Has company_id — filtered in ALL queries):
   ├── customers
@@ -448,6 +449,17 @@ CREATE TABLE stock_receipts (                  -- SHARED: one row per product pe
   -- Once drawn (remaining < received) only received_at/notes can change and it can't be deleted.
 );
 
+CREATE TABLE batch_intakes (                   -- SHARED (Phase 5): received stock drawn into a batch at packing
+  id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  batch_id              UUID NOT NULL REFERENCES product_batches(id),
+  receipt_id            UUID NOT NULL REFERENCES stock_receipts(id),
+  quantity              INTEGER NOT NULL CHECK(quantity > 0),
+  order_id              UUID REFERENCES orders(id),   -- the PI being packed (a receipt's "Used for")
+  created_by            UUID REFERENCES users(id),
+  created_at            TIMESTAMPTZ DEFAULT NOW()
+  -- Kept on undo/cancel (the batch is real); stock then goes back to the batch, not the receipt.
+);
+
 -- ===================== COMPANY-SCOPED ENTITIES =====================
 
 CREATE TABLE customers (
@@ -497,6 +509,8 @@ CREATE TABLE supplier_price_history (
   recorded_at           TIMESTAMPTZ DEFAULT NOW(),
   notes                 TEXT,
   source                TEXT,                     -- 'batch_assigned' | 'manual' | 'legacy_batch' (all pre-Phase-2 rows)
+                                                  -- batch_assigned: written at packing, one row per PI line × supplier drawn
+                                                  -- (line cost); deleted on undo/cancel/edit and re-created on re-assign
   order_id              UUID REFERENCES orders(id) -- the PI the price came from (source = batch_assigned)
 );
 
@@ -886,6 +900,10 @@ QT / PI Line Item = SELLING PRICE (what customer pays, USD) + INTERNAL COST (wha
 
 Batch = stock only (no cost, no selling price). product_batches.cost_price/price_type are legacy, unused.
 
+Supplier price history (source 'batch_assigned') is recorded at packing (§7.8): per PI line × supplier with the
+line's cost — suppliers from the receipts drawn, or for an existing-batch row the batch's supplier_id (its FIRST
+supplier only; no row when it has none). Lines without a cost are skipped.
+
 NO customer-level pricing table exists.
 ```
 
@@ -979,13 +997,31 @@ Legacy rows imported from the .NET app keep their numbers (`QUOT-0000001`, `INV 
 
 ### 7.8 Batch Assignment Rules
 
-- Show all valid batches (stock > 0, `is_active = TRUE`, not expired) for the product
-- Highlight batches where MFD/EXP match the PI line item's typed values
+Batches are entered at packing (Phase 5). Each PI line gets **batch rows** (batch no. from the box label · MFD · EXP ·
+qty), sent as `{ source: "existing", batchId, quantity }` or `{ source: "received", batchNumber, mfd, exp, quantity,
+supplierId? }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one transaction):
+- **Received** rows turn unbatched stock into a batch: open receipts locked `FOR UPDATE` and drawn **oldest first**
+  (`received_at`, `id`), only the row's supplier's receipts when one is picked (rows with a supplier are served first).
+  Receipts are not linked to orders. The batch is matched on (product, batch number, case-insensitive): new → created;
+  existing → **topped up** (also zero-stock), but its stored MFD/EXP must match (409 "recorded as …"); deleted /
+  inactive / expired → blocked (a deleted batch can be restored on the Batches page, `manage_batches`). Each draw →
+  `batch_intakes` (+ audit `BatchCreatedFromReceipt` per batch). Not enough → 409 naming product (and supplier)
+- Then every row is a batch draw: batches locked, active / not expired / stock checked (409 "Stock changed"),
+  deducted, lines split per batch (split rows keep the cost), price history written (§7.1), status → `batch_assigned`
+- **Undo / cancel / edit** (`releaseBatches`): stock goes back to the **batches** (not receipts), intakes stay, this
+  order's `batch_assigned` price history rows are deleted
 - On the Commercial Invoice PDF, MFD/EXP come from the **assigned batch**, not the PI
 - Page `/orders/[id]/assign-batches` (`AssignBatches` + `src/components/batch-assignment/`): product list (search, status
-  filters, done → partial → pending) beside the selected product's batch cards; auto-fill = MFD/EXP matches first, then
-  earliest expiry, never above a batch's stock (stock is shared between lines of the same product). Next and
-  "Save all assignments" stay disabled until each line's assigned quantity equals its requested quantity exactly
+  filters, done → partial → pending) beside the selected line's `BatchRowsTable` (batch no. suggests the product's
+  known batches; MFD/EXP locked when the batch is recorded; source Batch stock / Received (new or top-up); supplier
+  "Oldest receipts first" or "Name — N left"; Enter → next field, last field → new row), a pool box (received +
+  batch stock, shared by every line of the product), `ExistingBatchesStrip` (MFD/EXP matches first, then FEFO; Use),
+  a "not enough stock" strip (Receive stock with `receive_stock`, else the roles that hold it) and near-expiry
+  warnings. Auto-fill uses existing batch stock only (received stock needs the box's number). The draft is kept in
+  localStorage per order ("Draft restored" toast + Discard). Next and "Save all assignments" stay disabled until each
+  line's assigned quantity equals its requested quantity exactly and every row is valid
+- Data: `GET /api/products/[id]/valid-batches` → `batches` (usable), `knownBatches` (all, incl. deleted / inactive /
+  expired / zero-stock) and `received` (open quantity per supplier)
 
 ### 7.9 Low Stock Threshold
 
@@ -1095,7 +1131,7 @@ export const ACTION_TYPES = {
   SUPPLIER_CREATED: 'SupplierCreated', SUPPLIER_UPDATED: 'SupplierUpdated',
   SUPPLIER_DELETED: 'SupplierDeleted', SUPPLIER_MERGED: 'SupplierMerged',
   STOCK_RECEIVED: 'StockReceived', STOCK_RECEIPT_UPDATED: 'StockReceiptUpdated',
-  STOCK_RECEIPT_DELETED: 'StockReceiptDeleted',
+  STOCK_RECEIPT_DELETED: 'StockReceiptDeleted', BATCH_CREATED_FROM_RECEIPT: 'BatchCreatedFromReceipt',
   REPORT_GENERATED: 'ReportGenerated', REPORT_EXPORTED: 'ReportExported',
 } as const;
 ```
@@ -1132,7 +1168,7 @@ export const ACTION_TYPES = {
 |--------|-------|-------------|
 | GET | `/api/products` | List (paginated, search) |
 | GET/POST/PUT/DELETE | `/api/products/[id]` | CRUD |
-| GET | `/api/products/[id]/valid-batches` | Active in-stock non-expired |
+| GET | `/api/products/[id]/valid-batches` | Packing data: usable batches (active, in stock, not expired) + `knownBatches` (all) + `received` (unbatched per supplier) |
 | GET | `/api/products/[id]/best-supplier-price` | Best supplier price |
 | GET | `/api/products/[id]/supplier-history` | Price history |
 | GET | `/api/products/[id]/last-cost` | Newest cost for this product in the company (QT/PI line, else supplier price) — `manage_cost_prices` |
@@ -1143,13 +1179,14 @@ export const ACTION_TYPES = {
 | GET | `/api/batches` | List (filters: expiry/stock/active) |
 | GET/POST/PUT/DELETE | `/api/batches/[id]` | CRUD |
 | PATCH | `/api/batches/[id]/stock` | Update stock only |
+| POST | `/api/batches/[id]/restore` | Restore a soft-deleted batch (`manage_batches`; audited `BatchUpdated` with `restored: true`). `GET /api/batches?deleted=1` lists deleted batches (Batches page "Show deleted") |
 
 ### Stock Receipts (SHARED) — Phase 4
 | Method | Route | Description |
 |--------|-------|-------------|
 | GET | `/api/stock-receipts` | List (productId, supplierId, dateFrom/dateTo, `unbatched=1`, search; `format=xlsx` exports) |
 | POST | `/api/stock-receipts` | Receive a delivery: `{ supplierId, receivedAt, notes, rows[{productId, quantity}] }` → one `GRN-` receipt per row, one transaction (`receive_stock`). No order field: receipts are not linked to orders (stock is shared; drawn oldest-first at packing). The sheet shows per product "Needed" = ordered on all confirmed PIs − stock on hand |
-| GET/PUT/DELETE | `/api/stock-receipts/[id]` | Detail (+ `usedFor`, filled in Phase 5) / edit (drawn: date + note only) / soft-delete (undrawn only) |
+| GET/PUT/DELETE | `/api/stock-receipts/[id]` | Detail (+ `usedFor`: batches made from it, from `batch_intakes`) / edit (drawn: date + note only) / soft-delete (undrawn only) |
 | GET | `/api/stock-receipts/order-options` | Confirmed PIs (accessible companies) with their ordered quantities per product — source of the sheet's "Needed" column (`receive_stock`) |
 
 ### Customers, Suppliers, Manufacturers — Standard CRUD
@@ -1184,7 +1221,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET/PUT/DELETE | `/api/orders/[id]` | Detail / edit PI (after sending: new revision, → `negotiating`) / delete draft PI |
 | POST | `/api/orders/[id]/send` | Mark PI as sent: `draft`/`negotiating` → `sent` |
 | POST | `/api/orders/[id]/confirm` | Customer confirmed: `sent`/`negotiating` → `confirmed` |
-| POST | `/api/orders/[id]/assign-batches` | `confirmed` → `batch_assigned`, stock deducted (lines may split across batches). On a `batch_assigned` PI it **edits**: releases the current assignment and applies the new one in one transaction (`applyBatchAssignment`) |
+| POST | `/api/orders/[id]/assign-batches` | `{ allocations: [{ orderItemId, rows }] }` (§7.8) — `confirmed` → `batch_assigned`, received stock turned into batches, stock deducted (lines may split across batches). On a `batch_assigned` PI it **edits**: releases the current assignment and applies the new one in one transaction (`applyBatchAssignment`) |
 | POST | `/api/orders/[id]/undo-batches` | `batch_assigned` → `confirmed`, stock restored |
 | POST | `/api/orders/[id]/cancel` | Cancel PI (restores stock if `batch_assigned`) |
 | POST | `/api/orders/[id]/finalize` | `batch_assigned` → `invoiced`, document_type → `commercial_invoice`; creates a draft CI (→ `packingListCopiedFrom` when a cancelled CI's packing list was carried over) |

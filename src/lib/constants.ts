@@ -243,6 +243,7 @@ export const ACTION_TYPES = {
   STOCK_RECEIVED: "StockReceived",
   STOCK_RECEIPT_UPDATED: "StockReceiptUpdated",
   STOCK_RECEIPT_DELETED: "StockReceiptDeleted",
+  BATCH_CREATED_FROM_RECEIPT: "BatchCreatedFromReceipt",
   CUSTOMER_CREATED: "CustomerCreated",
   CUSTOMER_UPDATED: "CustomerUpdated",
   CUSTOMER_DELETED: "CustomerDeleted",

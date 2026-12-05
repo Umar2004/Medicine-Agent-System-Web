@@ -1,26 +1,32 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, CircleAlert, PackageX, Sparkles, TriangleAlert } from "lucide-react";
-import { useRef } from "react";
+import { ArrowLeft, ArrowRight, CircleAlert, Package, Sparkles, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { monYY } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Batch, OrderItemDetail } from "@/types/entities";
-import { availableFor, matchKind, sortBatches, type Allocation } from "./allocation";
-import { BatchCard } from "./BatchCard";
+import type { KnownBatch, OrderItemDetail } from "@/types/entities";
+import { type Analysis, type DraftRow, type PackingStock } from "./allocation";
+import { BatchRowsTable } from "./BatchRowsTable";
+import { ExistingBatchesStrip } from "./ExistingBatchesStrip";
 import { ProgressBar } from "./ProgressBar";
 
 /**
- * Right panel: the selected product's requested / assigned / remaining, its available batches
- * (MFD/EXP matches first) and Previous / Next. Next only works once this product matches exactly.
+ * Right panel (audit/09 §4.2): the selected line's requested / assigned / remaining, the product's pool (received
+ * stock + batch stock, shared by every line of the product), the batch rows, existing batches, and a "not enough
+ * stock" helper. Next only works once this line matches exactly.
  */
 export function BatchAssignmentPanel({
   line,
-  batches,
-  alloc,
-  onQuantityChange,
+  stock,
+  rows,
+  analysis,
+  onRowChange,
+  onAddRow,
+  onRemoveRow,
+  onUseBatch,
   onAutoFill,
+  receive,
   position,
   total,
   onPrevious,
@@ -31,10 +37,16 @@ export function BatchAssignmentPanel({
 }: {
   line: OrderItemDetail;
   /** undefined while loading. */
-  batches: Batch[] | undefined;
-  alloc: Allocation;
-  onQuantityChange: (batchId: string, qty: number) => void;
+  stock: PackingStock | undefined;
+  rows: DraftRow[];
+  analysis: Analysis;
+  onRowChange: (key: string, patch: Partial<DraftRow>) => void;
+  onAddRow: () => string;
+  onRemoveRow: (key: string) => void;
+  onUseBatch: (batch: KnownBatch, available: number) => void;
   onAutoFill: () => void;
+  /** Receive-stock action (receive_stock), or the roles to ask. */
+  receive: { onReceive: () => void } | { holders: string };
   /** 1-based position in the PI. */
   position: number;
   total: number;
@@ -44,37 +56,34 @@ export function BatchAssignmentPanel({
   nextDisabled: boolean;
   nextHint?: string;
 }) {
-  const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
-  const nextRef = useRef<HTMLButtonElement>(null);
-
-  const parts = alloc[line.id] ?? {};
-  const assigned = Object.values(parts).reduce((s, q) => s + q, 0);
+  const assigned = analysis.assigned[line.id] ?? 0;
   const remaining = line.quantity - assigned;
-  const sorted = batches ? sortBatches(line, batches) : [];
-  const exceedsAny = sorted.some((b) => (parts[b.id] ?? 0) > availableFor(alloc, line.id, b));
-  const exact = remaining === 0 && !exceedsAny;
-  const totalAvailable = sorted.reduce((s, b) => s + availableFor(alloc, line.id, b), 0);
-
-  function focusNext(i: number) {
-    const next = inputRefs.current[i + 1];
-    if (next) {
-      next.focus();
-      next.select();
-    } else nextRef.current?.focus();
-  }
+  const exact = analysis.statuses[line.id] === "done";
+  const hasErrors = rows.some((r) => analysis.errors.has(r.key));
+  const pool = analysis.pools.get(line.productId);
+  const batchLeft = pool ? Math.max(0, pool.batchTotal - pool.batchUsed) : 0;
+  const receivedLeft = pool ? Math.max(0, pool.receivedTotal - pool.receivedUsed) : 0;
+  const short = !!stock && remaining > 0 && batchLeft + receivedLeft < remaining;
+  const canAutoFill = !!stock && remaining > 0 && batchLeft > 0;
 
   return (
     <section aria-label={`Batches for ${line.brandName}`} className="flex min-h-0 flex-col rounded-lg border border-border bg-card">
       {/* Header */}
       <div className="space-y-3 border-b p-4">
-        <div>
-          <h2 className="text-base font-medium">{line.brandName}</h2>
-          <p className="text-[13px] text-text-secondary">
-            {[line.genericName, line.unit, line.country].filter(Boolean).join(" · ") || "—"}
-          </p>
-          <p className="mt-0.5 text-xs text-text-muted">
-            PI line MFD <span className="font-mono">{monYY(line.mfd)}</span> · EXP <span className="font-mono">{monYY(line.exp)}</span>
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-medium">{line.brandName}</h2>
+            <p className="text-[13px] text-text-secondary">
+              {[line.genericName, line.unit, line.country].filter(Boolean).join(" · ") || "—"}
+            </p>
+            <p className="mt-0.5 text-xs text-text-muted">
+              PI line MFD <span className="font-mono">{monYY(line.mfd)}</span> · EXP <span className="font-mono">{monYY(line.exp)}</span>
+            </p>
+          </div>
+          <Button type="button" variant="outline" size="sm" className="text-primary" disabled={!canAutoFill} onClick={onAutoFill}>
+            <Sparkles />
+            Auto-fill from batches
+          </Button>
         </div>
         <div className="grid grid-cols-3 gap-2">
           <Metric label="Requested" value={line.quantity.toLocaleString()} />
@@ -89,71 +98,66 @@ export function BatchAssignmentPanel({
           value={assigned}
           max={line.quantity}
           label={`${line.brandName}: ${assigned} of ${line.quantity} assigned`}
-          tone={exact ? "success" : remaining < 0 || exceedsAny ? "danger" : "warning"}
+          tone={exact ? "success" : remaining < 0 || hasErrors ? "danger" : "warning"}
         />
+        {pool && (
+          <p className="rounded-md bg-muted px-3 py-1.5 text-xs text-text-secondary">
+            Received (unbatched): <span className="font-mono text-foreground">{receivedLeft.toLocaleString()}</span>
+            {pool.receivedUsed > 0 && <> of {pool.receivedTotal.toLocaleString()}</>} left · Existing batch stock:{" "}
+            <span className="font-mono text-foreground">{batchLeft.toLocaleString()}</span>
+            {pool.batchUsed > 0 && <> of {pool.batchTotal.toLocaleString()}</>} left
+            <span className="text-text-muted"> — shared by every line of this product</span>
+          </p>
+        )}
       </div>
 
-      {/* Batches */}
-      <div key={line.id} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-medium">Available batches ({batches?.length ?? "…"})</h3>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="text-primary"
-            disabled={!batches || batches.length === 0 || remaining <= 0}
-            onClick={onAutoFill}
-          >
-            <Sparkles />
-            Auto-fill remaining
-          </Button>
-        </div>
-
-        {!batches ? (
+      {/* Rows */}
+      <div key={line.id} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        {!stock ? (
           <div className="space-y-2">
+            <Skeleton className="h-10 w-full" />
             <Skeleton className="h-24 w-full" />
-            <Skeleton className="h-24 w-full" />
-          </div>
-        ) : batches.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed p-8 text-center text-sm text-text-secondary">
-            <PackageX className="size-6 text-text-muted" />
-            <p className="font-medium text-foreground">No batches available</p>
-            <p>No batch of this product is in stock, active and unexpired. Add stock on the Batches page first.</p>
           </div>
         ) : (
           <>
-            {totalAvailable < line.quantity && (
-              <p className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs text-warning-text">
-                <TriangleAlert className="mt-px size-3.5 shrink-0" />
-                Only {totalAvailable.toLocaleString()} available across all batches —{" "}
-                {(line.quantity - totalAvailable).toLocaleString()} short of the {line.quantity.toLocaleString()} requested.
-              </p>
-            )}
-            {sorted.map((b, i) => (
-              <BatchCard
-                key={b.id}
-                ref={(el) => {
-                  inputRefs.current[i] = el;
-                }}
-                batch={b}
-                match={matchKind(line, b)}
-                available={availableFor(alloc, line.id, b)}
-                quantity={parts[b.id] ?? 0}
-                onQuantityChange={(q) => onQuantityChange(b.id, q)}
-                onEnter={() => focusNext(i)}
-              />
-            ))}
-            {remaining > 0 && (
-              <Warning>
-                {remaining.toLocaleString()} remaining — total must equal requested ({line.quantity.toLocaleString()}) to proceed
-              </Warning>
-            )}
+            <BatchRowsTable
+              productId={line.productId}
+              rows={rows}
+              stock={stock}
+              pool={pool}
+              analysis={analysis}
+              onChange={onRowChange}
+              onAdd={onAddRow}
+              onRemove={onRemoveRow}
+            />
+
             {remaining < 0 && (
               <Warning>
                 Over-assigned by {(-remaining).toLocaleString()} — total must equal requested ({line.quantity.toLocaleString()})
               </Warning>
             )}
+
+            {short && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/10 p-4 text-sm">
+                <p className="flex items-start gap-2 text-warning-text">
+                  <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+                  <span>
+                    Not enough stock for this product — {(remaining - batchLeft - receivedLeft).toLocaleString()} short.
+                    {"holders" in receive && (
+                      <span className="block text-text-secondary">{receive.holders} can receive more stock.</span>
+                    )}
+                  </span>
+                </p>
+                {"onReceive" in receive && (
+                  <Button type="button" variant="outline" size="sm" onClick={receive.onReceive}>
+                    <Package />
+                    Receive stock
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <ExistingBatchesStrip line={line} stock={stock} pool={pool} disabled={remaining <= 0} onUse={onUseBatch} />
           </>
         )}
       </div>
@@ -169,7 +173,7 @@ export function BatchAssignmentPanel({
             <ArrowLeft />
             Previous
           </Button>
-          <Button ref={nextRef} type="button" size="sm" disabled={nextDisabled} onClick={onNext}>
+          <Button type="button" size="sm" disabled={nextDisabled} onClick={onNext}>
             {nextLabel}
             <ArrowRight />
           </Button>
@@ -198,7 +202,7 @@ function Metric({ label, value, tone }: { label: string; value: string; tone?: "
 
 function Warning({ children }: { children: React.ReactNode }) {
   return (
-    <p role="status" className="flex items-start gap-2 pt-1 text-sm font-medium text-destructive">
+    <p role="status" className="flex items-start gap-2 text-sm font-medium text-destructive">
       <CircleAlert className="mt-0.5 size-4 shrink-0" />
       {children}
     </p>

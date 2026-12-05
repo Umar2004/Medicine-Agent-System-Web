@@ -186,7 +186,7 @@ export interface StockReceipt {
   updatedAt: string;
 }
 
-/** One batch made from a receipt's stock (Phase 5 — empty until then). */
+/** One batch made or topped up from a receipt's stock (batch_intakes). */
 export interface StockReceiptUse {
   batchId: string;
   batchNumber: string;
@@ -566,9 +566,30 @@ export interface LowStockWarning {
   totalStock: number;
 }
 
+/** Any batch of a product, so a batch number typed while packing can be matched (Phase 5). */
+export interface KnownBatch {
+  id: string;
+  batchNumber: string;
+  mfd: string | null;
+  exp: string | null;
+  stockQuantity: number;
+  isActive: boolean;
+  isDeleted: boolean;
+  expired: boolean;
+  supplierName: string | null;
+}
+
+/** Unbatched (received) stock of a product per supplier, oldest delivery first. */
+export interface ReceivedStock {
+  total: number;
+  suppliers: { supplierId: string; supplierName: string; remaining: number }[];
+}
+
 export interface ValidBatches {
   product: { id: string; brandName: string; lowStockThreshold: number; totalStock: number };
   batches: Batch[];
+  knownBatches: KnownBatch[];
+  received: ReceivedStock;
 }
 
 export interface InvoiceListItem {

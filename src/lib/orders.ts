@@ -14,6 +14,7 @@ import {
   products,
   quotations,
   signatures,
+  supplierPriceHistory,
   type Transaction,
 } from "@/db";
 import { errors } from "@/lib/api";
@@ -340,6 +341,12 @@ export async function releaseBatches(tx: Transaction, orderId: string): Promise<
       .set({ stockQuantity: sql`${productBatches.stockQuantity} + ${quantity}`, updatedAt: new Date() })
       .where(eq(productBatches.id, batchId));
   }
+
+  // The supplier prices this assignment recorded go with it (re-created on re-assign). Intakes stay: the batches
+  // are real (audit/08 §6.5).
+  await tx
+    .delete(supplierPriceHistory)
+    .where(and(eq(supplierPriceHistory.orderId, orderId), eq(supplierPriceHistory.source, "batch_assigned")));
 
   // Merge lines that were split across batches back into one quotation line each.
   const groups = new Map<number, typeof lines>();

@@ -2,7 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus } from "lucide-react";
+import { Plus, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -15,10 +15,12 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { RowActions } from "@/components/shared/RowActions";
 import { SearchInput } from "@/components/shared/SearchInput";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useServerTable } from "@/hooks/use-server-table";
-import { confirmDanger, showError } from "@/lib/alerts";
+import { confirmAction, confirmDanger, showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
 import type { Batch, BatchStatus, Product } from "@/types/entities";
 
@@ -35,8 +37,10 @@ export function BatchesTable({ productId }: { /** Embedded on a product page: fi
   const [status, setStatus] = useState<BatchStatus | "">("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<Batch | null>(null);
+  // "Show deleted" lists only soft-deleted batches, each with a Restore action (manage_batches).
+  const [showDeleted, setShowDeleted] = useState(false);
 
-  const filters = { ...params, productId: productId ?? productFilter, status };
+  const filters = { ...params, productId: productId ?? productFilter, status, deleted: showDeleted ? "1" : "" };
   const query = useQuery({
     queryKey: ["batches", filters],
     queryFn: () => api.list<Batch>("/api/batches", filters),
@@ -62,6 +66,16 @@ export function BatchesTable({ productId }: { /** Embedded on a product page: fi
       void queryClient.invalidateQueries({ queryKey: ["products"] });
     },
     onError: (err) => showError(errorMessage(err), "Cannot delete batch"),
+  });
+
+  const { mutate: restore, isPending: isRestoring } = useMutation({
+    mutationFn: (b: Batch) => api.post<Batch>(`/api/batches/${b.id}/restore`),
+    onSuccess: (_d, b) => {
+      toast.success(`Batch ${b.batchNumber} restored`);
+      void queryClient.invalidateQueries({ queryKey: ["batches"] });
+      void queryClient.invalidateQueries({ queryKey: ["products"] });
+    },
+    onError: (err) => showError(errorMessage(err), "Cannot restore batch"),
   });
 
   const columns = useMemo<ColumnDef<Batch, unknown>[]>(() => {
@@ -124,7 +138,32 @@ export function BatchesTable({ productId }: { /** Embedded on a product page: fi
         cell: ({ row }) => <BatchStatusBadge status={row.original.status} />,
       },
     );
-    if (canManage) {
+    if (canManage && showDeleted) {
+      cols.push({
+        id: "actions",
+        header: "",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isRestoring}
+            onClick={async (e) => {
+              e.stopPropagation();
+              const confirmed = await confirmAction({
+                title: `Restore batch ${row.original.batchNumber}?`,
+                text: "It comes back with its stock and can be used for packing again.",
+                confirmText: "Restore",
+              });
+              if (confirmed) restore(row.original);
+            }}
+          >
+            <RotateCcw />
+            Restore
+          </Button>
+        ),
+      });
+    } else if (canManage) {
       cols.push({
         id: "actions",
         header: "",
@@ -149,7 +188,7 @@ export function BatchesTable({ productId }: { /** Embedded on a product page: fi
       });
     }
     return cols;
-  }, [embedded, canManage, isDeleting, remove]);
+  }, [embedded, canManage, isDeleting, remove, showDeleted, isRestoring, restore]);
 
   const addButton = canManage && (
     <Button
@@ -210,6 +249,21 @@ export function BatchesTable({ productId }: { /** Embedded on a product page: fi
             ))}
           </SelectContent>
         </Select>
+        {canManage && (
+          <div className="flex items-center gap-2">
+            <Switch
+              id={embedded ? "batches-deleted-embedded" : "batches-deleted"}
+              checked={showDeleted}
+              onCheckedChange={(v) => {
+                setShowDeleted(v);
+                resetPage();
+              }}
+            />
+            <Label htmlFor={embedded ? "batches-deleted-embedded" : "batches-deleted"} className="text-sm font-normal">
+              Show deleted
+            </Label>
+          </div>
+        )}
         {embedded && <div className="ml-auto">{addButton}</div>}
       </div>
 
@@ -221,7 +275,13 @@ export function BatchesTable({ productId }: { /** Embedded on a product page: fi
           data={query.data?.data ?? []}
           totalCount={query.data?.totalCount ?? 0}
           isLoading={query.isLoading}
-          emptyMessage={search || status || productFilter ? "No batches match these filters." : "No batches yet."}
+          emptyMessage={
+            showDeleted
+              ? "No deleted batches."
+              : search || status || productFilter
+                ? "No batches match these filters."
+                : "No batches yet."
+          }
           getRowId={(b) => b.id}
           {...tableProps}
         />

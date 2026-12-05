@@ -18,7 +18,7 @@ const ICONS: Record<PipelineStep, LucideIcon> = {
 };
 
 /** "Warehouse Staff or Admin" — the specific roles first, admin last; owner only when nobody else can. */
-function rolesText(roles: Role[] | undefined): string {
+export function rolesText(roles: Role[] | undefined): string {
   const named = ROLES.filter((r) => r !== "owner" && roles?.includes(r));
   if (named.length === 0) return "the Owner";
   const ordered = [...named.filter((r) => r !== "admin"), ...named.filter((r) => r === "admin")].map((r) => ROLE_LABELS[r]);

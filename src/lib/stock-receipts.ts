@@ -93,6 +93,47 @@ type Row = Record<string, unknown>;
 const rowsOf = async <T extends Row>(q: SQL, exec: Transaction | typeof db = db) =>
   (await exec.execute(q)) as unknown as T[];
 
+export interface ReceiptUse {
+  batchId: string;
+  batchNumber: string;
+  mfd: string | null;
+  exp: string | null;
+  quantity: number;
+  orderId: string | null;
+  orderNumber: string | null;
+  createdAt: string;
+}
+
+/**
+ * "Used for": the batches made or topped up from one receipt (batch_intakes, Phase 5), newest first. The packing
+ * order is shown only to users who can access its company.
+ */
+export async function receiptUses(receiptId: string, user: SessionUser): Promise<ReceiptUse[]> {
+  const rows = await rowsOf(sql`
+    select bi.batch_id, b.batch_number, b.mfd, b.exp, bi.quantity, bi.order_id, o.order_number, o.company_id,
+           bi.created_at
+    from app.batch_intakes bi
+    join app.product_batches b on b.id = bi.batch_id
+    left join app.orders o on o.id = bi.order_id
+    where bi.receipt_id = ${receiptId}::uuid
+    order by bi.created_at desc, b.batch_number`);
+  const allowed =
+    user.role === "owner" ? null : new Set((await getAccessibleCompanies(user)).map((c) => c.id));
+  return rows.map((r) => {
+    const visible = r.order_id != null && (allowed === null || allowed.has(String(r.company_id)));
+    return {
+      batchId: String(r.batch_id),
+      batchNumber: String(r.batch_number),
+      mfd: (r.mfd as string | null) ?? null,
+      exp: (r.exp as string | null) ?? null,
+      quantity: Number(r.quantity),
+      orderId: visible ? String(r.order_id) : null,
+      orderNumber: visible ? String(r.order_number) : null,
+      createdAt: new Date(String(r.created_at)).toISOString(),
+    };
+  });
+}
+
 export interface OrderReceiptLine {
   productId: string;
   brandName: string;

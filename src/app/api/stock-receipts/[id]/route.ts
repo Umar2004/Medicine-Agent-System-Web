@@ -12,6 +12,7 @@ import {
   findStockReceipt,
   isDrawn,
   orderVisibility,
+  receiptUses,
   STOCK_RECEIPT_READ_ROUTES,
 } from "@/lib/stock-receipts";
 import { emptyToNull, stockReceiptUpdateSchema } from "@/lib/validations";
@@ -27,8 +28,8 @@ export const GET = handler<Params>(async (req, { params }) => {
 
   const receipt = await findStockReceipt(id);
   if (!receipt) throw errors.notFound("Stock receipt");
-  // "Used for" (batch_intakes) arrives in Phase 5; until then a receipt is never drawn.
-  return ok({ ...(await orderVisibility(user))(receipt), usedFor: [] });
+  const [visible, usedFor] = await Promise.all([orderVisibility(user), receiptUses(id, user)]);
+  return ok({ ...visible(receipt), usedFor });
 });
 
 /**

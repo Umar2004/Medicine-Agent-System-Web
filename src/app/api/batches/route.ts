@@ -51,11 +51,13 @@ export const GET = handler(async (req) => {
   const productId = params.get("productId");
   const supplierId = params.get("supplierId");
   const status = params.get("status");
+  // "Show deleted" on the Batches page lists only soft-deleted batches (to restore them).
+  const deleted = params.get("deleted") === "1";
   if (productId && !isUuid(productId)) throw errors.badRequest("Invalid product");
   if (supplierId && !isUuid(supplierId)) throw errors.badRequest("Invalid supplier");
 
   const where = and(
-    eq(productBatches.isDeleted, false),
+    eq(productBatches.isDeleted, deleted),
     productId ? eq(productBatches.productId, productId) : undefined,
     supplierId ? eq(productBatches.supplierId, supplierId) : undefined,
     status && (BATCH_STATUSES as readonly string[]).includes(status) ? statusFilter(status as BatchStatus) : undefined,
