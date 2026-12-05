@@ -54,6 +54,7 @@ export const PERMISSION_KEYS = [
   "manage_proforma_invoices",
   "approve_proforma_invoices",
   "manage_cost_prices",
+  "receive_stock",
 ] as const;
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
 
@@ -82,6 +83,10 @@ export const PERMISSION_LABELS: Record<PermissionKey, { label: string; hint: str
     label: "Manage cost prices",
     hint: "See and enter the internal LKR cost and wholesale/retail type on quotation and PI lines (never printed)",
   },
+  receive_stock: {
+    label: "Receive stock",
+    hint: "Record incoming deliveries (GRNs), edit/delete them while unused, and add a new supplier from the receipt form",
+  },
 };
 
 /** Default role → permission mapping (CLAUDE.md §6). Owner bypasses all checks. */
@@ -99,6 +104,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<Role, "owner">, Permission
     "view_reports",
     "manage_packing_lists",
     "manage_cost_prices",
+    "receive_stock",
   ],
   office_staff: ["manage_quotations", "manage_proforma_invoices", "manage_customers", "manage_cost_prices"],
   warehouse_staff: [
@@ -107,6 +113,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<Role, "owner">, Permission
     "manage_batches",
     "manage_manufacturers",
     "manage_packing_lists",
+    "receive_stock",
   ],
   staff: [],
 };
@@ -233,6 +240,9 @@ export const ACTION_TYPES = {
   BATCH_UPDATED: "BatchUpdated",
   BATCH_DELETED: "BatchDeleted",
   STOCK_UPDATED: "StockUpdated",
+  STOCK_RECEIVED: "StockReceived",
+  STOCK_RECEIPT_UPDATED: "StockReceiptUpdated",
+  STOCK_RECEIPT_DELETED: "StockReceiptDeleted",
   CUSTOMER_CREATED: "CustomerCreated",
   CUSTOMER_UPDATED: "CustomerUpdated",
   CUSTOMER_DELETED: "CustomerDeleted",

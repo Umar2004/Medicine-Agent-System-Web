@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
+import { productStockSql } from "@/lib/products";
 import { handler, ok } from "@/lib/api";
 import { requireAuth } from "@/lib/auth";
 import { BUSINESS_TIMEZONE, NEAR_EXPIRY_MONTHS } from "@/lib/constants";
@@ -77,25 +78,22 @@ export const GET = handler(async (req) => {
       from app.orders o where o.is_deleted = false and ${inScope(sql`o.company_id`)}`),
     rowsOf(sql`
       select
-        (select count(*)::int from (
-           select p.id from app.products p
-           left join app.product_batches b on b.product_id = p.id and b.is_deleted = false
-           where p.is_deleted = false group by p.id, p.low_stock_threshold
-           having coalesce(sum(b.stock_quantity), 0) < p.low_stock_threshold) x) as low_stock,
+        (select count(*)::int from app.products p
+           where p.is_deleted = false and ${productStockSql(sql`p.id`)} < p.low_stock_threshold) as low_stock,
         (select count(*)::int from app.product_batches b where b.is_deleted = false and b.is_active and b.stock_quantity > 0
            and ${EXP_DATE} >= date_trunc('month', ${TODAY})
            and ${EXP_DATE} < date_trunc('month', ${TODAY}) + make_interval(months => ${NEAR_EXPIRY_MONTHS})) as near_expiry,
         (select count(*)::int from app.product_batches b where b.is_deleted = false and b.stock_quantity > 0
            and ${EXP_DATE} < date_trunc('month', ${TODAY})) as expired_with_stock`),
     rowsOf(sql`
-      select p.id, p.brand_name, p.low_stock_threshold as threshold, coalesce(sum(b.stock_quantity), 0)::int as stock
-      from app.products p
-      left join app.product_batches b on b.product_id = p.id and b.is_deleted = false
-      where p.is_deleted = false
-      group by p.id
+      select * from (
+        select p.id, p.brand_name, p.low_stock_threshold as threshold, ${productStockSql(sql`p.id`)} as stock
+        from app.products p
+        where p.is_deleted = false
+      ) x
       -- Only products at or near their threshold, so one huge stock doesn't flatten the chart.
-      having coalesce(sum(b.stock_quantity), 0) <= 3 * p.low_stock_threshold
-      order by coalesce(sum(b.stock_quantity), 0)::float8 / greatest(p.low_stock_threshold, 1), p.brand_name
+      where stock <= 3 * threshold
+      order by stock::float8 / greatest(threshold, 1), brand_name
       limit 10`),
     rowsOf(sql`
       select b.id, b.batch_number, b.exp, b.stock_quantity, p.brand_name, p.id as product_id

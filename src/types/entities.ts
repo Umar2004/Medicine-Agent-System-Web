@@ -151,10 +151,84 @@ export interface Product {
   unit: string | null;
   country: string | null;
   lowStockThreshold: number;
+  /** unbatchedStock + batchStock (CLAUDE.md §7.9). */
   totalStock: number;
+  /** Received, not yet turned into batches (stock receipts). */
+  unbatchedStock: number;
+  batchStock: number;
   batchCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A delivery from the warehouse book (GRN). Shared — no company. Internal: never printed. */
+export interface StockReceipt {
+  id: string;
+  receiptNumber: string;
+  productId: string;
+  productNumber: string;
+  productName: string;
+  productUnit: string | null;
+  supplierId: string;
+  supplierNumber: string;
+  supplierName: string;
+  /** "Received for" this PI; null when general stock or the order's company isn't accessible to the viewer. */
+  orderId: string | null;
+  orderNumber: string | null;
+  orderCompanyId: string | null;
+  quantityReceived: number;
+  quantityRemaining: number;
+  receivedAt: string;
+  notes: string | null;
+  createdBy: string | null;
+  createdByName: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One batch made from a receipt's stock (Phase 5 — empty until then). */
+export interface StockReceiptUse {
+  batchId: string;
+  batchNumber: string;
+  mfd: string | null;
+  exp: string | null;
+  quantity: number;
+  orderId: string | null;
+  orderNumber: string | null;
+  createdAt: string;
+}
+
+export interface StockReceiptDetail extends StockReceipt {
+  usedFor: StockReceiptUse[];
+}
+
+/** Per product of a PI: ordered (all its lines) vs stock on hand (unbatched + batches). */
+export interface OrderStockLine {
+  productId: string;
+  brandName: string;
+  unit: string | null;
+  ordered: number;
+  inStock: number;
+}
+
+/** Per product of a PI: ordered (all its lines) vs received for this order. */
+export interface OrderReceiptLine {
+  productId: string;
+  brandName: string;
+  unit: string | null;
+  ordered: number;
+  received: number;
+}
+
+/** A confirmed PI stock can be received for ("For order" in the Receive-stock sheet). */
+export interface ReceivableOrder {
+  id: string;
+  orderNumber: string;
+  companyId: string;
+  companyName: string;
+  customerName: string;
+  approvedAt: string | null;
+  lines: OrderReceiptLine[];
 }
 
 /** Enough of a product to show it on a quotation line. */

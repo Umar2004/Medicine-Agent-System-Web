@@ -24,6 +24,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Inventory",
     items: [
       { title: "Products", route: "/products", icon: "Pill" },
+      { title: "Stock Receiving", route: "/stock-receipts", icon: "PackageOpen" },
       { title: "Batches", route: "/batches", icon: "Boxes" },
       { title: "Manufacturers", route: "/manufacturers", icon: "Factory" },
     ],
@@ -77,6 +78,7 @@ export const DEFAULT_ROLE_MODULES: Record<Exclude<Role, "owner">, string[]> = {
   admin: NAV_ITEMS.map((i) => i.route).filter((r) => !OWNER_ONLY_ROUTES.includes(r)),
   manager: [
     "/products",
+    "/stock-receipts",
     "/batches",
     "/manufacturers",
     "/quotations",
@@ -91,6 +93,6 @@ export const DEFAULT_ROLE_MODULES: Record<Exclude<Role, "owner">, string[]> = {
   ],
   office_staff: ["/products", "/batches", "/quotations", "/orders", "/invoices", "/customers"],
   // Batch assignment now lives on the PI (/orders), so warehouse staff no longer need /quotations.
-  warehouse_staff: ["/products", "/batches", "/manufacturers", "/orders", "/invoices", "/packing"],
+  warehouse_staff: ["/products", "/stock-receipts", "/batches", "/manufacturers", "/orders", "/invoices", "/packing"],
   staff: ["/products", "/batches", "/quotations", "/customers"],
 };

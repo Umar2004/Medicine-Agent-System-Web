@@ -5,7 +5,7 @@ import { auditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
 import { ACTION_TYPES } from "@/lib/constants";
 import { formatNumber, nextSequence, NUMBER_FORMATS, withNumberRetry } from "@/lib/number-generator";
-import { requireAnyModule, requirePermission } from "@/lib/permissions";
+import { requireAnyModule, requireAnyPermission } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
 import { findSupplier, SUPPLIER_READ_ROUTES, supplierQuery } from "@/lib/suppliers";
 import { emptyToNull, SUPPLIER_SORT_FIELDS, supplierSchema, type SupplierSortField } from "@/lib/validations";
@@ -57,7 +57,8 @@ export const POST = handler(async (req) => {
   const user = await requireAuth(req);
   const meta = getRequestMeta(req);
   // Shared: no company needed, so the owner can create suppliers in "All companies" mode too.
-  await requirePermission(user, "manage_suppliers", { meta, companyId: null });
+  // receive_stock may also CREATE (the "+ New supplier" button on the Receive-stock sheet), never edit/delete.
+  await requireAnyPermission(user, ["manage_suppliers", "receive_stock"], { meta, companyId: null });
 
   const input = await parseBody(req, supplierSchema);
 

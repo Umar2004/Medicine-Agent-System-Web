@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { cn } from "@/lib/utils";
 
 /** Right-hand create/edit sheet with a scrollable form body and a sticky footer. */
 export function FormSheet({
@@ -16,6 +17,7 @@ export function FormSheet({
   submitLabel,
   isPending,
   children,
+  wide = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -26,10 +28,18 @@ export function FormSheet({
   submitLabel: string;
   isPending: boolean;
   children: ReactNode;
+  /** Much wider (up to max-w-5xl), for forms with a rows table. */
+  wide?: boolean;
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full gap-0 sm:max-w-lg">
+      <SheetContent
+        className={cn(
+          "w-full gap-0",
+          // Must use the same data-[side=right] variant as the base class to override its sm:max-w-sm.
+          wide ? "data-[side=right]:w-full data-[side=right]:sm:max-w-5xl" : "sm:max-w-lg",
+        )}
+      >
         <SheetHeader className="border-b">
           <SheetTitle>{title}</SheetTitle>
           {description && <SheetDescription>{description}</SheetDescription>}

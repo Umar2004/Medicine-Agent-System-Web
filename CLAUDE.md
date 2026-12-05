@@ -79,6 +79,7 @@ medicine-agent/
 │   │   │   ├── products/
 │   │   │   │   ├── page.tsx           # Product list
 │   │   │   │   └── [id]/page.tsx      # Product detail/edit
+│   │   │   ├── stock-receipts/        # Stock Receiving (GRN book) + [id] detail
 │   │   │   ├── batches/
 │   │   │   ├── customers/
 │   │   │   ├── suppliers/
@@ -281,7 +282,8 @@ SHARED (No company scope — one physical warehouse):
   ├── products
   ├── product_batches
   ├── manufacturers
-  └── suppliers                             (shared since Phase 3; legacy company_id column unused)
+  ├── suppliers                             (shared since Phase 3; legacy company_id column unused)
+  └── stock_receipts                        (Phase 4 — warehouse delivery book, GRN-…)
 
 COMPANY-SCOPED (Has company_id — filtered in ALL queries):
   ├── customers
@@ -426,6 +428,24 @@ CREATE TABLE product_batches (
   is_deleted            BOOLEAN DEFAULT FALSE,
   UNIQUE(product_id, batch_number)
   -- NO company_id, NO selling_price
+);
+
+CREATE TABLE stock_receipts (                  -- SHARED: one row per product per delivery (Phase 4)
+  id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  receipt_number        TEXT NOT NULL UNIQUE,    -- GRN-0000001 (system-wide)
+  product_id            UUID NOT NULL REFERENCES products(id),
+  supplier_id           UUID NOT NULL REFERENCES suppliers(id),
+  order_id              UUID REFERENCES orders(id),  -- LEGACY: not written since 2026-12-05 (receipts are not linked to orders)
+  quantity_received     INTEGER NOT NULL CHECK(quantity_received > 0),
+  quantity_remaining    INTEGER NOT NULL,        -- not yet turned into a batch ("unbatched"); 0..quantity_received
+  received_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),  -- date/time in the book (editable for back-entry)
+  notes                 TEXT,
+  created_by            UUID REFERENCES users(id),
+  created_at            TIMESTAMPTZ DEFAULT NOW(),
+  updated_at            TIMESTAMPTZ DEFAULT NOW(),
+  is_deleted            BOOLEAN DEFAULT FALSE
+  -- NO batch number, MFD/EXP or price: those are known only at packing (Phase 5).
+  -- Once drawn (remaining < received) only received_at/notes can change and it can't be deleted.
 );
 
 -- ===================== COMPANY-SCOPED ENTITIES =====================
@@ -774,7 +794,7 @@ const PERMISSION_KEYS = [
   'manage_invoices', 'manage_products', 'manage_batches', 'manage_customers',
   'manage_suppliers', 'manage_manufacturers', 'view_reports', 'manage_bank_details',
   'manage_users', 'view_audit_log', 'manage_packing_lists',
-  'manage_proforma_invoices', 'approve_proforma_invoices', 'manage_cost_prices'
+  'manage_proforma_invoices', 'approve_proforma_invoices', 'manage_cost_prices', 'receive_stock'
 ] as const;
 ```
 
@@ -800,6 +820,7 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 | view_audit_log | ✓ | ✓ | | | | |
 | manage_packing_lists | ✓ | ✓ | ✓ | | ✓ | |
 | manage_cost_prices | ✓ | ✓ | ✓ | ✓ | | |
+| receive_stock | ✓ | ✓ | ✓ | | ✓ | |
 
 **Notes on permission keys** — which key each pipeline action needs:
 
@@ -821,6 +842,10 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
   costs in revision snapshots and `GET /api/products/[id]/last-cost`. Without it the API leaves the cost fields out
   (`{ costs }` option on `getQuotationDetail` / `getOrderDetail` / `getInvoiceDetail`) and saves keep the stored costs
   (`allowedLineCosts` in `src/lib/line-costs.ts`).
+- `receive_stock` — record, edit and delete stock receipts (`/stock-receipts`), and create a supplier from the
+  Receive-stock sheet (`POST /api/suppliers` accepts `manage_suppliers` **or** `receive_stock`). Reading receipts needs
+  one of the `/stock-receipts`, `/products` or `/orders` modules. Receipts are not linked to orders (an old row's
+  link is shown only to users with access to that order's company).
 - **Actions without a dedicated key:** companies & roles = owner only; signatures = any user (own signatures only); supplier price comparison = `manage_suppliers` or `view_reports`
 
 **2. Dashboard Module Permissions** (DB via `role_permissions` junction table):
@@ -835,7 +860,7 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 | `admin` | Near-full access within assigned companies |
 | `manager` | Quotations, PIs (incl. confirming), commercial invoices, customers |
 | `office_staff` | Day-to-day quotations and PIs (create/send), customers |
-| `warehouse_staff` | Products, batches, batch assignment |
+| `warehouse_staff` | Products, stock receiving, batches, batch assignment |
 | `staff` | Basic read access (sidebar-visible pages only) |
 
 ### Owner "All Companies" Mode
@@ -964,7 +989,10 @@ Legacy rows imported from the .NET app keep their numbers (`QUOT-0000001`, `INV 
 
 ### 7.9 Low Stock Threshold
 
-- Compare **product total stock** (sum across all batches) against the product's threshold
+- **Product stock = unbatched + batch stock**: `stock_receipts.quantity_remaining` (not deleted) + `product_batches.stock_quantity`
+  (not deleted). Always use the helpers in `src/lib/products.ts` (`productStockSql`, `unbatchedStockSql`,
+  `batchStockSql`) — never sum batches alone. Product list/detail show the split (tooltip / Stock card)
+- Compare **product total stock** against the product's threshold
 - Alert shown on dashboard and product list
 
 ### 7.10 Deletion & Cancellation
@@ -1065,7 +1093,9 @@ export const ACTION_TYPES = {
   CUSTOMER_CREATED: 'CustomerCreated', CUSTOMER_UPDATED: 'CustomerUpdated',
   CUSTOMER_DELETED: 'CustomerDeleted',
   SUPPLIER_CREATED: 'SupplierCreated', SUPPLIER_UPDATED: 'SupplierUpdated',
-  SUPPLIER_DELETED: 'SupplierDeleted',
+  SUPPLIER_DELETED: 'SupplierDeleted', SUPPLIER_MERGED: 'SupplierMerged',
+  STOCK_RECEIVED: 'StockReceived', STOCK_RECEIPT_UPDATED: 'StockReceiptUpdated',
+  STOCK_RECEIPT_DELETED: 'StockReceiptDeleted',
   REPORT_GENERATED: 'ReportGenerated', REPORT_EXPORTED: 'ReportExported',
 } as const;
 ```
@@ -1114,6 +1144,14 @@ export const ACTION_TYPES = {
 | GET/POST/PUT/DELETE | `/api/batches/[id]` | CRUD |
 | PATCH | `/api/batches/[id]/stock` | Update stock only |
 
+### Stock Receipts (SHARED) — Phase 4
+| Method | Route | Description |
+|--------|-------|-------------|
+| GET | `/api/stock-receipts` | List (productId, supplierId, dateFrom/dateTo, `unbatched=1`, search; `format=xlsx` exports) |
+| POST | `/api/stock-receipts` | Receive a delivery: `{ supplierId, receivedAt, notes, rows[{productId, quantity}] }` → one `GRN-` receipt per row, one transaction (`receive_stock`). No order field: receipts are not linked to orders (stock is shared; drawn oldest-first at packing). The sheet shows per product "Needed" = ordered on all confirmed PIs − stock on hand |
+| GET/PUT/DELETE | `/api/stock-receipts/[id]` | Detail (+ `usedFor`, filled in Phase 5) / edit (drawn: date + note only) / soft-delete (undrawn only) |
+| GET | `/api/stock-receipts/order-options` | Confirmed PIs (accessible companies) with their ordered quantities per product — source of the sheet's "Needed" column (`receive_stock`) |
+
 ### Customers, Suppliers, Manufacturers — Standard CRUD
 
 Customers are company-scoped. Suppliers and manufacturers are SHARED: no `X-Company-Id` needed, and the owner can
@@ -1155,6 +1193,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET | `/api/orders/[id]/invoice-preview` | `batch_assigned` only: the CI as it will be (batches, parties via `invoicePartiesForOrder`, bank, signature), watermarked PREVIEW; creates nothing |
 | GET | `/api/orders/next-number?customerId=` | Preview of the next PI number |
 | GET | `/api/orders/last-sale-price` | Last price for customer+product |
+| GET | `/api/orders/[id]/stock` | Per product: ordered on this PI vs stock on hand (unbatched + batches) — "Stock for this order" card on confirmed PIs |
 
 ### Revisions (COMPANY-SCOPED via the parent document)
 | Method | Route | Description |
@@ -1204,7 +1243,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 ### Audit Log
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/audit-log` | Paginated log (company_id nullable — owner sees all) |
+| GET | `/api/audit-log` | Paginated log (company_id nullable — owner sees all; `entityId=` filters one record's history) |
 
 ### Permissions
 | Method | Route | Description |
@@ -1250,7 +1289,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
   (PI after batch assignment, and the CI) Batch No., MFD and EXP come from the batch and always print; generic name still follows its toggle
 - Page numbering for multi-page invoices
 - E-signature image bottom-right on commercial invoices
-- **Never cost or supplier data** (§7.1) — build PDF data in `src/lib/pdf-documents.ts` with explicit columns; run `npm run check:pdf-leaks`
+- **Never cost or supplier data** (§7.1), and no stock-receipt data (GRN number, supplier, received date) — build PDF data in `src/lib/pdf-documents.ts` with explicit columns; run `npm run check:pdf-leaks`
 
 ---
 

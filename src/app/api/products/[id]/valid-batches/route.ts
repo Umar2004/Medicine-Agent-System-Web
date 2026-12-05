@@ -1,5 +1,6 @@
-import { and, asc, eq, gt, not, sql } from "drizzle-orm";
+import { and, asc, eq, gt, not } from "drizzle-orm";
 import { db, productBatches, products } from "@/db";
+import { productStockSql } from "@/lib/products";
 import { errors, handler, ok, requireUuid } from "@/lib/api";
 import { requireAuth } from "@/lib/auth";
 import { BATCH_READ_ROUTES, batchQuery, deactivateExpiredBatches, expSortKey, isExpired } from "@/lib/batches";
@@ -18,8 +19,7 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
       id: products.id,
       brandName: products.brandName,
       lowStockThreshold: products.lowStockThreshold,
-      totalStock: sql<number>`coalesce((select sum(${productBatches.stockQuantity}) from ${productBatches}
-        where ${productBatches.productId} = ${products.id} and ${productBatches.isDeleted} = false), 0)::int`,
+      totalStock: productStockSql(products.id),
     })
     .from(products)
     .where(and(eq(products.id, id), eq(products.isDeleted, false)))

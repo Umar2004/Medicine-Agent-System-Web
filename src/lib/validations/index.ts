@@ -11,6 +11,7 @@ export * from "./packing-lists";
 export * from "./permissions";
 export * from "./products";
 export * from "./quotations";
+export * from "./stock-receipts";
 export * from "./suppliers";
 export * from "./users";
 

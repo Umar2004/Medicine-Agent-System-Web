@@ -31,10 +31,13 @@ export function SupplierFormSheet({
   open,
   onOpenChange,
   supplier,
+  onSaved,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   supplier?: Supplier | null;
+  /** Called with the saved supplier, e.g. so the Receive-stock sheet can select a supplier it just created. */
+  onSaved?: (supplier: Supplier) => void;
 }) {
   const isEdit = !!supplier;
   const queryClient = useQueryClient();
@@ -56,6 +59,7 @@ export function SupplierFormSheet({
     onSuccess: (saved) => {
       toast.success(isEdit ? "Supplier updated" : `Supplier ${saved.supplierNumber} created`);
       void queryClient.invalidateQueries({ queryKey: ["suppliers"] });
+      onSaved?.(saved);
       onOpenChange(false);
     },
     onError: (err) => showError(errorMessage(err)),

@@ -15,3 +15,4 @@ export * from "./document-revisions";
 export * from "./invoices";
 export * from "./packing-lists";
 export * from "./audit-logs";
+export * from "./stock-receipts";

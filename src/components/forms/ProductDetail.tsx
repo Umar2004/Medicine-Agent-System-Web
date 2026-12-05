@@ -1,21 +1,24 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeft, PackageOpen, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { ProductFormSheet } from "@/components/forms/ProductFormSheet";
+import { StockReceiptSheet } from "@/components/forms/StockReceiptSheet";
 import { BatchesTable } from "@/components/tables/BatchesTable";
 import { StockBadge } from "@/components/shared/StockBadge";
+import { UnbatchedBadge } from "@/components/shared/UnbatchedBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { usePermissions } from "@/hooks/use-permissions";
 import { confirmDanger, showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
-import type { Product } from "@/types/entities";
+import { formatDateTime } from "@/lib/format";
+import type { Product, StockReceipt } from "@/types/entities";
 
 function Detail({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
@@ -33,11 +36,26 @@ export function ProductDetail({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const { can } = usePermissions();
   const canManage = can("manage_products");
+  const canReceive = can("receive_stock");
   const [editOpen, setEditOpen] = useState(false);
+  const [receiveOpen, setReceiveOpen] = useState(false);
 
   const query = useQuery({
     queryKey: ["products", "detail", id],
     queryFn: () => api.get<Product>(`/api/products/${id}`),
+  });
+
+  // Deliveries of this product not yet (fully) turned into batches, oldest first.
+  const unbatched = useQuery({
+    queryKey: ["stock-receipts", "unbatched", id],
+    queryFn: () =>
+      api.list<StockReceipt>("/api/stock-receipts", {
+        productId: id,
+        unbatched: 1,
+        pageSize: 200,
+        sortBy: "receivedAt",
+        sortDir: "asc",
+      }),
   });
 
   const remove = useMutation({
@@ -91,26 +109,36 @@ export function ProductDetail({ id }: { id: string }) {
           <h1 className="text-2xl font-semibold tracking-tight">{p.brandName}</h1>
           {p.genericName && <p className="mt-1 text-sm text-muted-foreground">{p.genericName}</p>}
         </div>
-        {canManage && (
+        {(canManage || canReceive) && (
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => setEditOpen(true)}>
-              <Pencil />
-              Edit
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={async () => {
-                const ok = await confirmDanger({
-                  title: `Delete ${p.brandName}?`,
-                  text: "Products that still have batches cannot be deleted.",
-                });
-                if (ok) remove.mutate();
-              }}
-            >
-              <Trash2 />
-              Delete
-            </Button>
+            {canReceive && (
+              <Button onClick={() => setReceiveOpen(true)}>
+                <PackageOpen />
+                Receive stock
+              </Button>
+            )}
+            {canManage && (
+              <>
+                <Button variant="outline" onClick={() => setEditOpen(true)}>
+                  <Pencil />
+                  Edit
+                </Button>
+                <Button
+                  variant="destructive"
+                  disabled={remove.isPending}
+                  onClick={async () => {
+                    const ok = await confirmDanger({
+                      title: `Delete ${p.brandName}?`,
+                      text: "Products that still have batches cannot be deleted.",
+                    });
+                    if (ok) remove.mutate();
+                  }}
+                >
+                  <Trash2 />
+                  Delete
+                </Button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -139,7 +167,7 @@ export function ProductDetail({ id }: { id: string }) {
           <CardContent>
             <dl className="space-y-4">
               <Detail
-                label="Total stock (all batches)"
+                label="Total stock"
                 value={
                   <span className="flex items-center gap-2">
                     <span className="font-mono text-lg">{p.totalStock.toLocaleString()}</span>
@@ -147,12 +175,68 @@ export function ProductDetail({ id }: { id: string }) {
                   </span>
                 }
               />
+              <div className="grid grid-cols-2 gap-4">
+                <Detail label="Received, not yet batched" value={p.unbatchedStock.toLocaleString()} mono />
+                <Detail label="In batches" value={p.batchStock.toLocaleString()} mono />
+              </div>
               <Detail label="Low stock threshold" value={p.lowStockThreshold.toLocaleString()} mono />
               <Detail label="Batches" value={p.batchCount.toLocaleString()} mono />
             </dl>
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Received, not yet batched</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {unbatched.isLoading ? (
+            <Skeleton className="h-16 w-full" />
+          ) : unbatched.isError ? (
+            <p className="text-sm text-destructive">{errorMessage(unbatched.error)}</p>
+          ) : (unbatched.data?.data.length ?? 0) === 0 ? (
+            <p className="py-4 text-center text-sm text-text-secondary">No unbatched stock for this product.</p>
+          ) : (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b text-left text-xs text-text-secondary">
+                  <th className="py-2 font-medium">Received on</th>
+                  <th className="py-2 font-medium">GRN no.</th>
+                  <th className="py-2 font-medium">Supplier</th>
+                  <th className="py-2 text-right font-medium">Received</th>
+                  <th className="py-2 text-right font-medium">Left</th>
+                </tr>
+              </thead>
+              <tbody>
+                {unbatched.data?.data.map((r) => (
+                  <tr key={r.id} className="border-b last:border-0">
+                    <td className="py-2">{formatDateTime(r.receivedAt)}</td>
+                    <td className="py-2">
+                      <Link href={`/stock-receipts/${r.id}`} className="font-mono text-xs text-primary hover:underline">
+                        {r.receiptNumber}
+                      </Link>
+                    </td>
+                    <td className="py-2">{r.supplierName}</td>
+                    <td className="py-2 text-right font-mono">{r.quantityReceived.toLocaleString()}</td>
+                    <td className="py-2 text-right">
+                      <UnbatchedBadge received={r.quantityReceived} remaining={r.quantityRemaining} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t font-medium">
+                  <td className="py-2" colSpan={4}>
+                    Total unbatched
+                  </td>
+                  <td className="py-2 text-right font-mono">{p.unbatchedStock.toLocaleString()}</td>
+                </tr>
+              </tfoot>
+            </table>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -164,6 +248,9 @@ export function ProductDetail({ id }: { id: string }) {
       </Card>
 
       <ProductFormSheet open={editOpen} onOpenChange={setEditOpen} product={p} />
+      {canReceive && (
+        <StockReceiptSheet open={receiveOpen} onOpenChange={setReceiveOpen} defaults={{ productId: p.id }} />
+      )}
     </div>
   );
 }

@@ -78,6 +78,13 @@
       "when": 1796219382701,
       "tag": "0010_shared_suppliers",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796220203259,
+      "tag": "0011_stock_receipts",
+      "breakpoints": true
     }
   ]
 }

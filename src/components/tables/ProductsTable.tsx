@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { SearchInput } from "@/components/shared/SearchInput";
 import { StockBadge } from "@/components/shared/StockBadge";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePermissions } from "@/hooks/use-permissions";
 import { confirmDanger, showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
@@ -96,7 +97,28 @@ export function ProductsTable() {
         header: "Total stock",
         cell: ({ row }) => (
           <div className="flex items-center gap-2">
-            <span className="font-mono">{row.original.totalStock.toLocaleString()}</span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="cursor-help font-mono underline decoration-dotted decoration-text-muted underline-offset-4">
+                  {row.original.totalStock.toLocaleString()}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                <div className="grid grid-cols-[auto_auto] gap-x-4 font-mono text-xs">
+                  <span className="font-sans">Unbatched</span>
+                  <span className="text-right">{row.original.unbatchedStock.toLocaleString()}</span>
+                  <span className="font-sans">In batches</span>
+                  <span className="text-right">{row.original.batchStock.toLocaleString()}</span>
+                  <span className="font-sans font-medium">Total</span>
+                  <span className="text-right font-medium">{row.original.totalStock.toLocaleString()}</span>
+                </div>
+              </TooltipContent>
+            </Tooltip>
+            {row.original.unbatchedStock > 0 && (
+              <span className="rounded-full bg-warning/15 px-1.5 text-xs text-warning-text">
+                {row.original.unbatchedStock.toLocaleString()} unbatched
+              </span>
+            )}
             <StockBadge totalStock={row.original.totalStock} threshold={row.original.lowStockThreshold} />
           </div>
         ),

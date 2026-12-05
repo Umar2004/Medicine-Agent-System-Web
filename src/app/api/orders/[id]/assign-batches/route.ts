@@ -1,5 +1,6 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, inArray, sql } from "drizzle-orm";
 import { db, productBatches, products } from "@/db";
+import { productStockSql } from "@/lib/products";
 import { handler, ok, parseBody } from "@/lib/api";
 import { auditLog } from "@/lib/audit";
 import { applyBatchAssignment } from "@/lib/batch-assignment";
@@ -29,18 +30,18 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
           productId: products.id,
           brandName: products.brandName,
           threshold: products.lowStockThreshold,
-          totalStock: sql<number>`coalesce(sum(${productBatches.stockQuantity}), 0)::int`,
+          totalStock: productStockSql(products.id),
         })
         .from(products)
-        .innerJoin(productBatches, and(eq(productBatches.productId, products.id), eq(productBatches.isDeleted, false)))
         .where(
-          inArray(
-            products.id,
-            db.select({ id: productBatches.productId }).from(productBatches).where(inArray(productBatches.id, batchIds)),
+          and(
+            inArray(
+              products.id,
+              db.select({ id: productBatches.productId }).from(productBatches).where(inArray(productBatches.id, batchIds)),
+            ),
+            sql`${productStockSql(products.id)} < ${products.lowStockThreshold}`,
           ),
         )
-        .groupBy(products.id)
-        .having(sql`coalesce(sum(${productBatches.stockQuantity}), 0) < ${products.lowStockThreshold}`)
     : [];
 
   auditLog({

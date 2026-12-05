@@ -8,7 +8,7 @@ import { getRequestMeta } from "@/lib/request-meta";
 /** Supplier dropdown (batch form): all suppliers, which are shared across companies. */
 export const GET = handler(async (req) => {
   const user = await requireAuth(req);
-  await requireAnyModule(user, ["/batches", "/suppliers", "/products"], {
+  await requireAnyModule(user, ["/batches", "/suppliers", "/products", "/stock-receipts"], {
     meta: getRequestMeta(req),
     companyId: null,
   });

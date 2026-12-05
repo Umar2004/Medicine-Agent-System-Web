@@ -12,7 +12,6 @@ import {
   findProduct,
   PRODUCT_READ_ROUTES,
   productListColumns,
-  productStock,
 } from "@/lib/products";
 import { getRequestMeta } from "@/lib/request-meta";
 import { emptyToNull, PRODUCT_SORT_FIELDS, productSchema, type ProductSortField } from "@/lib/validations";
@@ -56,7 +55,6 @@ export const GET = handler(async (req) => {
       .select(productListColumns)
       .from(products)
       .leftJoin(manufacturers, eq(manufacturers.id, products.manufacturerId))
-      .leftJoin(productStock, eq(productStock.productId, products.id))
       .where(where)
       .orderBy(sortDir(sortColumns[sortBy]), asc(products.id))
       .limit(pageSize)

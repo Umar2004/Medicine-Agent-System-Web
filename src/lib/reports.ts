@@ -2,6 +2,7 @@ import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { db } from "@/db";
+import { batchCountSql, legacyBatchStockValueSql, productStockSql } from "@/lib/products";
 import { errors } from "@/lib/api";
 import { getAccessibleCompanies, resolveCompany } from "@/lib/company-context";
 import { BUSINESS_TIMEZONE, NEAR_EXPIRY_MONTHS } from "@/lib/constants";
@@ -115,14 +116,12 @@ const THIS_MONTH = sql`date_trunc('month', now() at time zone ${BUSINESS_TIMEZON
 async function inventory(): Promise<Omit<ReportResult, "type" | "generatedAt" | "subtitle">> {
   const rows = await rowsOf(sql`
     select p.product_number, p.brand_name, p.generic_name, m.name as manufacturer, p.unit, p.low_stock_threshold,
-           count(b.id)::int as batches,
-           coalesce(sum(b.stock_quantity), 0)::int as total_stock,
-           coalesce(sum(b.stock_quantity * coalesce(b.cost_price, 0)), 0)::float8 as stock_value
+           ${batchCountSql(sql`p.id`)} as batches,
+           ${productStockSql(sql`p.id`)} as total_stock,
+           ${legacyBatchStockValueSql(sql`p.id`)} as stock_value
     from app.products p
     left join app.manufacturers m on m.id = p.manufacturer_id
-    left join app.product_batches b on b.product_id = p.id and ${ACTIVE_BATCH}
     where p.is_deleted = false
-    group by p.id, m.name
     order by p.brand_name`);
   const mapped = rows.map((r) => {
     const stock = n(r.total_stock);
@@ -373,8 +372,8 @@ async function manufacturersReport(p: ReportParams, scope: ReportScope): Promise
   const rows = await rowsOf(sql`
     select m.manufacturer_number, m.name, m.country,
            (select count(*)::int from app.products p where p.manufacturer_id = m.id and p.is_deleted = false) as products,
-           (select coalesce(sum(b.stock_quantity), 0)::int from app.product_batches b join app.products p on p.id = b.product_id
-              where p.manufacturer_id = m.id and p.is_deleted = false and ${ACTIVE_BATCH}) as stock,
+           (select coalesce(sum(${productStockSql(sql`p.id`)}), 0)::int from app.products p
+              where p.manufacturer_id = m.id and p.is_deleted = false) as stock,
            coalesce(sales.units, 0)::int as units_sold,
            coalesce(sales.value, 0)::float8 as sales
     from app.manufacturers m

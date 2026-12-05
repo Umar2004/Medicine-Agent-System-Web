@@ -24,6 +24,7 @@ import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { PdfButtons } from "@/components/shared/PdfButtons";
+import { OrderStockCard } from "@/components/shared/OrderStockCard";
 import { PipelineProgress } from "@/components/shared/PipelineProgress";
 import { RevisionHistory } from "@/components/shared/RevisionHistory";
 import { DocumentTypeBadge, InvoiceStatusBadge, OrderStatusBadge } from "@/components/shared/StatusBadge";
@@ -586,6 +587,8 @@ export function OrderDetail({ id }: { id: string }) {
           )}
         </CardContent>
       </Card>
+
+      {o.documentType === "proforma_invoice" && s === "confirmed" && <OrderStockCard orderId={o.id} />}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <SectionCard title="Freight & C&F" on={o.showFreight} enforceNote={beforeInvoice}>

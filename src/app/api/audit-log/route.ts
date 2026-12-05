@@ -24,6 +24,7 @@ export const GET = handler(async (req) => {
   const { page, pageSize, offset } = parsePagination(params);
   const search = params.get("search")?.trim();
   const actionType = params.get("actionType")?.trim();
+  const entityId = params.get("entityId")?.trim();
   const dateFrom = params.get("dateFrom");
   const dateTo = params.get("dateTo");
   if ((dateFrom && !DATE_RE.test(dateFrom)) || (dateTo && !DATE_RE.test(dateTo))) {
@@ -41,6 +42,7 @@ export const GET = handler(async (req) => {
         )
       : undefined,
     actionType ? eq(userLogs.actionType, actionType) : undefined,
+    entityId ? eq(userLogs.entityId, entityId) : undefined,
     dateFrom ? sql`${localDay} >= ${dateFrom}::date` : undefined,
     dateTo ? sql`${localDay} <= ${dateTo}::date` : undefined,
     search

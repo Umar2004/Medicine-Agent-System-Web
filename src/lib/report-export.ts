@@ -15,8 +15,11 @@ function cellValue(value: string | number | null, kind: ValueKind): string | num
   return value;
 }
 
+/** What reportToXlsx needs — a report, or any list exported the same way (e.g. stock receipts). */
+export type XlsxSheet = Pick<ReportResult, "title" | "subtitle" | "generatedAt" | "summary" | "columns" | "rows">;
+
 /** ExcelJS workbook: title, summary block, styled header row with filters, typed number formats. */
-export async function reportToXlsx(report: ReportResult): Promise<Uint8Array> {
+export async function reportToXlsx(report: XlsxSheet): Promise<Uint8Array> {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
   wb.creator = "Medicine Agent";

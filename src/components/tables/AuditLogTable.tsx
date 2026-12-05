@@ -22,7 +22,7 @@ import type { AuditLogEntry } from "@/types/entities";
 const muted = <span className="text-text-muted">—</span>;
 
 /** "QuotationApproved" → "Quotation approved". */
-function actionLabel(action: string): string {
+export function actionLabel(action: string): string {
   const words = action.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

@@ -10,6 +10,7 @@ export const NUMBER_FORMATS = {
   customer: { prefix: "CUSTOMER-", digits: 7 },
   supplier: { prefix: "SUPP-", digits: 7 },
   manufacturer: { prefix: "MFG-", digits: 8 },
+  stockReceipt: { prefix: "GRN-", digits: 7 }, // shared, system-wide
   // Quotations and PIs: see nextQuotationNumber() / nextProformaNumber(). Legacy rows keep QUOT-0000001.
 } as const;
 
