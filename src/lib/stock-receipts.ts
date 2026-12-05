@@ -2,6 +2,7 @@ import "server-only";
 import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db, orders, products, stockReceipts, suppliers, users, type Transaction } from "@/db";
 import { errors } from "@/lib/api";
+import type { PriceType } from "@/lib/constants";
 import { getAccessibleCompanies } from "@/lib/company-context";
 import type { SessionUser } from "@/lib/jwt";
 
@@ -288,4 +289,39 @@ export async function recomputeBatchCosts(tx: Transaction, batchIds: string[]): 
       group by bi.batch_id
     ) s
     where b.id = s.batch_id`);
+}
+
+/**
+ * Sets or clears a receipt's cost per unit (PUT /api/stock-receipts/[id]/cost): locks the receipt, updates it, keeps its
+ * supplier price history row in step and recomputes every batch fed from it. Invoice lines are not touched — they keep
+ * the cost copied at finalize (snapshot), issued or not.
+ */
+export async function setReceiptCost(
+  tx: Transaction,
+  receiptId: string,
+  cost: { costPriceLkr: number | null; costPriceType: "" | PriceType },
+) {
+  const [before] = await tx
+    .select({
+      receiptNumber: stockReceipts.receiptNumber,
+      costPriceLkr: stockReceipts.costPriceLkr,
+      costPriceType: stockReceipts.costPriceType,
+    })
+    .from(stockReceipts)
+    .where(and(eq(stockReceipts.id, receiptId), eq(stockReceipts.isDeleted, false)))
+    .for("update");
+  if (!before) throw errors.notFound("Stock receipt");
+
+  await tx
+    .update(stockReceipts)
+    .set({
+      costPriceLkr: cost.costPriceLkr === null ? null : cost.costPriceLkr.toFixed(2),
+      costPriceType: cost.costPriceType || null,
+      updatedAt: new Date(),
+    })
+    .where(eq(stockReceipts.id, receiptId));
+  await syncReceiptPrices(tx, [receiptId]);
+  const batches = await batchesFedBy(tx, receiptId);
+  await recomputeBatchCosts(tx, batches);
+  return { before, batches };
 }
