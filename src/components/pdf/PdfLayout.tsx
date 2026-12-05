@@ -51,6 +51,11 @@ table.items thead { display: table-header-group; }
 .thanks { text-align: center; margin-top: 14px; color: #64748B; }
 .summary td { padding: 3px 8px 3px 0; }
 .summary td:first-child { color: #64748B; white-space: nowrap; }
+.pl-title { text-align: center; font-size: 18px; font-weight: 700; letter-spacing: 2px; margin: 4px 0 2px; }
+.pl-ref { text-align: center; font-size: 12px; font-weight: 700; text-decoration: underline; margin: 0 0 10px; }
+.pl-summary { border-collapse: collapse; margin-top: 4px; page-break-inside: avoid; }
+.pl-summary td { padding: 2px 10px 2px 0; vertical-align: top; }
+.pl-summary td.label { white-space: nowrap; }
 `;
 
 export function PdfDocument({ title, watermark, children }: { title: string; watermark?: string | null; children: ReactNode }) {
@@ -71,6 +76,23 @@ export function PdfDocument({ title, watermark, children }: { title: string; wat
   );
 }
 
+/** Logo, name and contact lines of the issuing company (left side of every document header). */
+export function CompanyBrand({ company }: { company: CompanyProfile }) {
+  return (
+    <div className="brand">
+      {company.logoDataUri && <img className="logo" src={company.logoDataUri} alt="" />}
+      <div>
+        <p className="company-name">{company.name}</p>
+        {company.address && <div className="pre">{company.address}</div>}
+        <div className="muted">
+          {[company.phone && `Tel: ${company.phone}`, company.email, company.website].filter(Boolean).join("  ·  ")}
+        </div>
+        {company.taxId && <div className="muted">TIN: {company.taxId}</div>}
+      </div>
+    </div>
+  );
+}
+
 export function CompanyHeader({
   company,
   title,
@@ -82,17 +104,7 @@ export function CompanyHeader({
 }) {
   return (
     <div className="header">
-      <div className="brand">
-        {company.logoDataUri && <img className="logo" src={company.logoDataUri} alt="" />}
-        <div>
-          <p className="company-name">{company.name}</p>
-          {company.address && <div className="pre">{company.address}</div>}
-          <div className="muted">
-            {[company.phone && `Tel: ${company.phone}`, company.email, company.website].filter(Boolean).join("  ·  ")}
-          </div>
-          {company.taxId && <div className="muted">TIN: {company.taxId}</div>}
-        </div>
-      </div>
+      <CompanyBrand company={company} />
       <div className="title-block">
         <p className="doc-title">{title}</p>
         <table className="kv">

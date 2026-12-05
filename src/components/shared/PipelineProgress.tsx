@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Boxes, Check, FileOutput, FileText, Info, Package, Receipt, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Check, FileOutput, FileText, Info, Package, Receipt, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePermissions } from "@/hooks/use-permissions";
 import { api } from "@/lib/api-client";
@@ -12,9 +12,9 @@ import { cn } from "@/lib/utils";
 const ICONS: Record<PipelineStep, LucideIcon> = {
   quotation: FileText,
   proforma: FileOutput,
-  batch_assignment: Boxes,
-  commercial_invoice: Receipt,
   packing: Package,
+  commercial_invoice: Receipt,
+  complete: BadgeCheck,
 };
 
 /** "Warehouse Staff or Admin" — the specific roles first, admin last; owner only when nobody else can. */
@@ -26,7 +26,7 @@ export function rolesText(roles: Role[] | undefined): string {
 }
 
 /**
- * Where a deal is in QT → PI → batches → CI → packing, with links between its documents, the next
+ * Where a deal is in QT → PI → Packing → Invoice → Complete, with links between its documents, the next
  * step, and — when the viewer can't do that step — who can ("waiting for Warehouse Staff").
  */
 export function PipelineProgress({

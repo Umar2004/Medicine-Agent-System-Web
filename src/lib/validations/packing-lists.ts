@@ -14,6 +14,8 @@ export const packingListItemSchema = z
   .object({
     cartonStart: cartonNo,
     cartonEnd: cartonNo,
+    /** One of the order's products (checked on the server); null = "Other item" (free text). */
+    productId: z.uuid("Pick a product").nullable(),
     description: z.string().trim().min(1, "Description is required").max(500),
     packingDetails: optionalText(200),
   })
@@ -35,4 +37,5 @@ export const packingListSchema = z.object({
 });
 export type PackingListInput = z.infer<typeof packingListSchema>;
 
-export const packingListCreateSchema = packingListSchema.extend({ invoiceId: z.uuid() });
+/** One packing list per order (Phase 7) — made on the order's Packing page, before the invoice. */
+export const packingListCreateSchema = packingListSchema.extend({ orderId: z.uuid() });

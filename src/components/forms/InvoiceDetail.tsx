@@ -219,7 +219,7 @@ export function InvoiceDetail({ id }: { id: string }) {
   const cancel = useMutation({
     mutationFn: (reason: string) => api.post<Invoice>(`/api/invoices/${id}/cancel`, { reason }),
     onSuccess: () => {
-      toast.success("Invoice cancelled — the proforma invoice is back to Batches assigned");
+      toast.success("Invoice cancelled — the order is back to Packed");
       refresh();
     },
     onError: (err) => showError(errorMessage(err), "Could not cancel invoice"),
@@ -310,9 +310,12 @@ export function InvoiceDetail({ id }: { id: string }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <PdfButtons path={`/api/invoices/${inv.id}/pdf`} label="Invoice PDF" />
-          {inv.status !== "cancelled" && canSee("/packing") && (
+          {inv.status !== "cancelled" && inv.packingListId && (
+            <PdfButtons path={`/api/packing-lists/${inv.packingListId}/pdf`} label="Packing list PDF" />
+          )}
+          {inv.status !== "cancelled" && inv.orderId && (canSee("/packing") || canSee("/orders")) && (
             <Button type="button" variant="outline" asChild>
-              <Link href={`/invoices/${inv.id}/packing`}>
+              <Link href={`/orders/${inv.orderId}/packing`}>
                 <Package />
                 Packing list
               </Link>
@@ -360,7 +363,7 @@ export function InvoiceDetail({ id }: { id: string }) {
                 // CLAUDE.md §7.5: SweetAlert2 confirmation is mandatory.
                 const ok = await confirmDanger({
                   title: `Cancel invoice ${inv.invoiceNumber}?`,
-                  text: "The proforma invoice goes back to “Batches assigned”. Stock stays deducted and batches stay assigned — use “Undo batches” on the PI to release stock.",
+                  text: "The order goes back to “Packed”. Stock stays deducted, batches and the packing list stay — use “Undo batches” on the PI to release stock.",
                   confirmText: "Yes, cancel invoice",
                 });
                 if (!ok) return;

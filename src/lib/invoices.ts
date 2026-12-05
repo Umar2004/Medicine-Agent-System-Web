@@ -321,7 +321,10 @@ export async function getInvoiceDetail(id: string, companyId: string | null, { c
     inv.createdBy
       ? db.select({ fullName: users.fullName }).from(users).where(eq(users.id, inv.createdBy)).then((r) => r[0] ?? null)
       : Promise.resolve(null),
-    db.select({ id: packingLists.id }).from(packingLists).where(eq(packingLists.invoiceId, id)).limit(1),
+    // The packing list belongs to the order (Phase 7).
+    inv.orderId
+      ? db.select({ id: packingLists.id }).from(packingLists).where(eq(packingLists.orderId, inv.orderId)).limit(1)
+      : Promise.resolve([] as { id: string }[]),
   ]);
 
   return {

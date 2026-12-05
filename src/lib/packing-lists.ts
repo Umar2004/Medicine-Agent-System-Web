@@ -1,9 +1,12 @@
 import "server-only";
-import { and, asc, desc, eq, ne } from "drizzle-orm";
-import { db, invoices, packingListItems, packingLists, type Transaction } from "@/db";
+import { and, asc, eq, ne } from "drizzle-orm";
+import { db, invoices, orderItems, orders, packingListItems, packingLists, type Transaction } from "@/db";
+import { errors } from "@/lib/api";
+import { PACKING_LIST_EDITABLE_STATUSES, shipmentReferenceFor } from "@/lib/constants";
 import { emptyToNull, type PackingListInput } from "@/lib/validations";
 
-export const PACKING_READ_ROUTES = ["/packing", "/invoices"];
+/** Reading packing lists: the Packing page belongs to the order (Phase 7), so order readers can open it too. */
+export const PACKING_READ_ROUTES = ["/packing", "/orders", "/invoices"];
 
 const dec = (n: number | null) => (n === null ? null : n.toFixed(2));
 
@@ -20,12 +23,49 @@ export function packingHeaderValues(input: PackingListInput) {
   };
 }
 
+/**
+ * Locks the order (FOR UPDATE) before its packing list is created, edited or deleted. Allowed from `confirmed` until
+ * the order is completed; never on a cancelled order (Phase 7, Umar 2026-12-05).
+ */
+export async function lockOrderForPacking(tx: Transaction, orderId: string, companyId: string) {
+  const [order] = await tx
+    .select({ id: orders.id, status: orders.status, orderNumber: orders.orderNumber })
+    .from(orders)
+    .where(and(eq(orders.id, orderId), eq(orders.companyId, companyId), eq(orders.isDeleted, false)))
+    .for("update")
+    .limit(1);
+  if (!order) throw errors.notFound("Order");
+  if (!PACKING_LIST_EDITABLE_STATUSES.includes(order.status)) {
+    throw errors.conflict(
+      order.status === "completed"
+        ? "This order is completed — its packing list can no longer be changed."
+        : order.status === "cancelled"
+          ? "This order is cancelled — its packing list can no longer be changed."
+          : "The packing list can be made once the customer has confirmed the proforma invoice.",
+    );
+  }
+  return order;
+}
+
+/** A line's product must be one of the order's products ("Other item" lines have none). */
+export async function checkLineProducts(tx: Transaction, orderId: string, items: PackingListInput["items"]) {
+  if (!items.some((i) => i.productId)) return;
+  const rows = await tx.selectDistinct({ productId: orderItems.productId }).from(orderItems).where(eq(orderItems.orderId, orderId));
+  const allowed = new Set(rows.map((r) => r.productId));
+  items.forEach((item, i) => {
+    if (item.productId && !allowed.has(item.productId)) {
+      throw errors.badRequest(`Line ${i + 1}: pick a product from this order, or "Other item"`);
+    }
+  });
+}
+
 export async function insertPackingItems(tx: Transaction, packingListId: string, items: PackingListInput["items"]) {
   await tx.insert(packingListItems).values(
     items.map((i, index) => ({
       packingListId,
       cartonStart: i.cartonStart,
       cartonEnd: i.cartonEnd,
+      productId: i.productId,
       description: i.description,
       packingDetails: emptyToNull(i.packingDetails),
       sortOrder: index,
@@ -33,95 +73,97 @@ export async function insertPackingItems(tx: Transaction, packingListId: string,
   );
 }
 
+const normalise = (s: string) => s.trim().replace(/\s+/g, " ").toUpperCase();
+
 /**
- * Re-finalize after a CI was cancelled: carry the packing list of the order's most recent earlier
- * invoice over to the new one, so the warehouse doesn't re-enter cartons and weights. A shipment
- * reference that quoted the old invoice number is updated to the new number.
+ * Finalize (Phase 7): the order's packing list is linked to the new CI, and its shipment reference becomes
+ * `AIR SHIPMENT {CI no.}` when it is empty or still a default — the PI number or an earlier (cancelled) CI number of
+ * this order. A reference typed by hand is kept. `null` = the order has no packing list.
  */
-export async function copyPackingListToNewInvoice(
+export async function attachPackingListToInvoice(
   tx: Transaction,
-  orderId: string,
-  newInvoice: { id: string; invoiceNumber: string; companyId: string },
-): Promise<{ id: string; fromInvoiceNumber: string } | null> {
-  const [previous] = await tx
-    .select({ list: packingLists, invoiceNumber: invoices.invoiceNumber })
+  order: { id: string; orderNumber: string },
+  invoice: { id: string; invoiceNumber: string },
+) {
+  const [pl] = await tx
+    .select({ id: packingLists.id, shipmentReference: packingLists.shipmentReference })
     .from(packingLists)
-    .innerJoin(invoices, eq(invoices.id, packingLists.invoiceId))
-    .where(and(eq(invoices.orderId, orderId), ne(invoices.id, newInvoice.id)))
-    .orderBy(desc(invoices.createdAt))
+    .where(eq(packingLists.orderId, order.id))
+    .for("update")
     .limit(1);
-  if (!previous) return null;
+  if (!pl) return null;
 
-  const old = previous.list;
-  const [created] = await tx
-    .insert(packingLists)
-    .values({
-      invoiceId: newInvoice.id,
-      companyId: newInvoice.companyId,
-      shipmentReference: old.shipmentReference?.split(previous.invoiceNumber).join(newInvoice.invoiceNumber) ?? null,
-      totalCartons: old.totalCartons,
-      containerInfo: old.containerInfo,
-      grossWeightKg: old.grossWeightKg,
-      netWeightKg: old.netWeightKg,
-      cbm: old.cbm,
-      marks: old.marks,
-      date: old.date,
-    })
-    .returning({ id: packingLists.id });
+  const earlier = await tx
+    .select({ invoiceNumber: invoices.invoiceNumber })
+    .from(invoices)
+    .where(and(eq(invoices.orderId, order.id), ne(invoices.id, invoice.id)));
+  const defaults = new Set([order.orderNumber, ...earlier.map((e) => e.invoiceNumber)].map((n) => normalise(shipmentReferenceFor(n))));
+  const current = pl.shipmentReference?.trim() ?? "";
+  const replace = current === "" || defaults.has(normalise(current));
+  const shipmentReference = replace ? shipmentReferenceFor(invoice.invoiceNumber) : pl.shipmentReference;
 
-  const items = await tx
-    .select()
-    .from(packingListItems)
-    .where(eq(packingListItems.packingListId, old.id))
-    .orderBy(asc(packingListItems.sortOrder));
-  if (items.length) {
-    await tx.insert(packingListItems).values(
-      items.map((i) => ({
-        packingListId: created.id,
-        cartonStart: i.cartonStart,
-        cartonEnd: i.cartonEnd,
-        description: i.description,
-        packingDetails: i.packingDetails,
-        sortOrder: i.sortOrder,
-      })),
-    );
-  }
-  return { id: created.id, fromInvoiceNumber: previous.invoiceNumber };
+  await tx
+    .update(packingLists)
+    .set({ invoiceId: invoice.id, shipmentReference, updatedAt: new Date() })
+    .where(eq(packingLists.id, pl.id));
+  return { id: pl.id, before: pl.shipmentReference, shipmentReference, referenceChanged: replace };
+}
+
+export async function packingListIdForOrder(orderId: string) {
+  const [row] = await db.select({ id: packingLists.id }).from(packingLists).where(eq(packingLists.orderId, orderId)).limit(1);
+  return row?.id ?? null;
 }
 
 export async function getPackingList(id: string, companyId: string | null) {
-  const [row] = await db
-    .select({
-      list: packingLists,
-      invoiceNumber: invoices.invoiceNumber,
-      invoiceStatus: invoices.status,
-    })
-    .from(packingLists)
-    .innerJoin(invoices, eq(invoices.id, packingLists.invoiceId))
-    .where(and(eq(packingLists.id, id), companyId ? eq(packingLists.companyId, companyId) : undefined))
-    .limit(1);
+  const [[row], items] = await Promise.all([
+    db
+      .select({
+        list: packingLists,
+        orderNumber: orders.orderNumber,
+        orderStatus: orders.status,
+        invoiceNumber: invoices.invoiceNumber,
+        invoiceStatus: invoices.status,
+      })
+      .from(packingLists)
+      .innerJoin(orders, eq(orders.id, packingLists.orderId))
+      // A cancelled CI no longer counts: the list stays on the order until the next CI is created.
+      .leftJoin(
+        invoices,
+        and(eq(invoices.id, packingLists.invoiceId), ne(invoices.status, "cancelled"), eq(invoices.isDeleted, false)),
+      )
+      .where(and(eq(packingLists.id, id), companyId ? eq(packingLists.companyId, companyId) : undefined))
+      .limit(1),
+    db
+      .select({
+        id: packingListItems.id,
+        cartonStart: packingListItems.cartonStart,
+        cartonEnd: packingListItems.cartonEnd,
+        productId: packingListItems.productId,
+        description: packingListItems.description,
+        packingDetails: packingListItems.packingDetails,
+      })
+      .from(packingListItems)
+      .where(eq(packingListItems.packingListId, id))
+      .orderBy(asc(packingListItems.sortOrder)),
+  ]);
   if (!row) return null;
-  const items = await db
-    .select({
-      id: packingListItems.id,
-      cartonStart: packingListItems.cartonStart,
-      cartonEnd: packingListItems.cartonEnd,
-      description: packingListItems.description,
-      packingDetails: packingListItems.packingDetails,
-    })
-    .from(packingListItems)
-    .where(eq(packingListItems.packingListId, id))
-    .orderBy(asc(packingListItems.sortOrder));
   const l = row.list;
+  const printedNumber = row.invoiceNumber ?? row.orderNumber;
   return {
     ...l,
+    invoiceId: row.invoiceNumber ? l.invoiceId : null,
     grossWeightKg: l.grossWeightKg === null ? null : Number(l.grossWeightKg),
     netWeightKg: l.netWeightKg === null ? null : Number(l.netWeightKg),
     cbm: l.cbm === null ? null : Number(l.cbm),
+    orderNumber: row.orderNumber,
+    orderStatus: row.orderStatus,
     invoiceNumber: row.invoiceNumber,
     invoiceStatus: row.invoiceStatus,
+    /** The invoice number once a (live) CI exists, the PI number before. */
+    printedNumber,
+    /** What the PDF prints: the typed reference, else `AIR SHIPMENT {printedNumber}`. */
+    printedReference: l.shipmentReference?.trim() || shipmentReferenceFor(printedNumber),
     items,
   };
 }
 export type PackingListDetail = NonNullable<Awaited<ReturnType<typeof getPackingList>>>;
-

@@ -1,9 +1,7 @@
-import type { Metadata } from "next";
-import { AssignBatches } from "@/components/forms/AssignBatches";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "Assign batches" };
-
+/** Batches are entered on the order's Packing page since Phase 7. */
 export default async function AssignBatchesPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  return <AssignBatches id={id} />;
+  redirect(`/orders/${id}/packing`);
 }

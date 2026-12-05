@@ -5,7 +5,14 @@ import { auditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
 import { requireCompany, resolveCompany } from "@/lib/company-context";
 import { ACTION_TYPES } from "@/lib/constants";
-import { getPackingList, insertPackingItems, PACKING_READ_ROUTES, packingHeaderValues } from "@/lib/packing-lists";
+import {
+  checkLineProducts,
+  getPackingList,
+  insertPackingItems,
+  lockOrderForPacking,
+  PACKING_READ_ROUTES,
+  packingHeaderValues,
+} from "@/lib/packing-lists";
 import { requireAnyModule, requirePermission } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
 import { packingListSchema } from "@/lib/validations";
@@ -22,6 +29,11 @@ export const GET = handler<Params>(async (req, { params }) => {
   return ok(detail);
 });
 
+/**
+ * Edit the packing list: allowed from `confirmed` until the order is completed (also after the CI is issued — every
+ * edit is audited `PackingListUpdated`, with the invoice number/status in the old and new values). Blocked once the
+ * order is completed or cancelled.
+ */
 export const PUT = handler<Params>(async (req, { params }) => {
   const id = requireUuid((await params).id, "Packing list");
   const user = await requireAuth(req);
@@ -34,6 +46,8 @@ export const PUT = handler<Params>(async (req, { params }) => {
   const input = await parseBody(req, packingListSchema);
 
   await db.transaction(async (tx) => {
+    await lockOrderForPacking(tx, before.orderId, companyId);
+    await checkLineProducts(tx, before.orderId, input.items);
     await tx
       .update(packingLists)
       .set({ ...packingHeaderValues(input), updatedAt: new Date() })
@@ -56,7 +70,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
   return ok(after);
 });
 
-/** Hard delete — packing lists have no soft-delete column; lines cascade. */
+/** Hard delete — packing lists have no soft-delete column; lines cascade. Same status rule as editing. */
 export const DELETE = handler<Params>(async (req, { params }) => {
   const id = requireUuid((await params).id, "Packing list");
   const user = await requireAuth(req);
@@ -66,7 +80,10 @@ export const DELETE = handler<Params>(async (req, { params }) => {
 
   const before = await getPackingList(id, companyId);
   if (!before) throw errors.notFound("Packing list");
-  await db.delete(packingLists).where(eq(packingLists.id, id));
+  await db.transaction(async (tx) => {
+    await lockOrderForPacking(tx, before.orderId, companyId);
+    await tx.delete(packingLists).where(eq(packingLists.id, id));
+  });
 
   auditLog({
     user,

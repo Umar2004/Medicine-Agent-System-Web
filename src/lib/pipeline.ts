@@ -1,16 +1,16 @@
-// QT → PI → batches → CI → packing: where a deal is and what comes next (CLAUDE.md §7.2).
+// QT → PI → Packing → Invoice → Complete: where a deal is and what comes next (CLAUDE.md §7.2, Phase 7).
 // Client-safe — used by PipelineProgress on the quotation, order, invoice and packing pages.
 import type { InvoiceStatus, OrderStatus, PermissionKey, QuotationStatus } from "@/lib/constants";
 
-export const PIPELINE_STEPS = ["quotation", "proforma", "batch_assignment", "commercial_invoice", "packing"] as const;
+export const PIPELINE_STEPS = ["quotation", "proforma", "packing", "commercial_invoice", "complete"] as const;
 export type PipelineStep = (typeof PIPELINE_STEPS)[number];
 
 export const PIPELINE_STEP_LABELS: Record<PipelineStep, string> = {
   quotation: "Quotation",
   proforma: "Proforma invoice",
-  batch_assignment: "Batch assignment",
-  commercial_invoice: "Invoice",
   packing: "Packing",
+  commercial_invoice: "Invoice",
+  complete: "Complete",
 };
 
 /** What a page knows about the deal it shows. */
@@ -20,7 +20,6 @@ export interface PipelineDeal {
   order: { id: string; status: OrderStatus } | null;
   /** The live (not cancelled) invoice. */
   invoice: { id: string; status: InvoiceStatus } | null;
-  packingListId: string | null;
 }
 
 export interface NextAction {
@@ -31,7 +30,7 @@ export interface NextAction {
 export type StepState = "done" | "current" | "upcoming" | "skipped";
 
 export interface PipelineView {
-  /** "done" once paid and packed. */
+  /** "done" once paid (complete requires the invoice issued, which requires packing). */
   current: PipelineStep | "done";
   next: NextAction | null;
   /** Shown instead of a next step (cancelled, rejected…). */
@@ -40,7 +39,7 @@ export interface PipelineView {
 }
 
 function locate(deal: PipelineDeal): Pick<PipelineView, "current" | "next" | "note"> {
-  const { quotation, order, invoice, packingListId } = deal;
+  const { quotation, order, invoice } = deal;
   const at = (current: PipelineView["current"], next: NextAction | null, note: string | null = null) => ({ current, next, note });
 
   if (order) {
@@ -52,7 +51,7 @@ function locate(deal: PipelineDeal): Pick<PipelineView, "current" | "next" | "no
       case "negotiating":
         return at("proforma", { label: "Revise the proforma invoice and re-send it", permission: "manage_proforma_invoices" });
       case "confirmed":
-        return at("batch_assignment", { label: "Assign batches", permission: "approve_orders" });
+        return at("packing", { label: "Pack the order (packing list and batches)", permission: "approve_orders" });
       case "batch_assigned":
         return at("commercial_invoice", { label: "Create the invoice", permission: "manage_invoices" });
       case "cancelled":
@@ -61,11 +60,9 @@ function locate(deal: PipelineDeal): Pick<PipelineView, "current" | "next" | "no
         if (!invoice || invoice.status === "draft") {
           return at("commercial_invoice", { label: "Complete and issue the invoice", permission: "manage_invoices" });
         }
-        if (!packingListId) return at("packing", { label: "Create the packing list", permission: "manage_packing_lists" });
-        return at("packing", { label: "Mark the order completed once payment is received", permission: "manage_orders" });
+        return at("complete", { label: "Mark the order completed once payment is received", permission: "manage_orders" });
       case "completed":
-        if (!packingListId) return at("packing", { label: "Create the packing list", permission: "manage_packing_lists" });
-        return at("done", null, "Completed — invoiced, packed and paid.");
+        return at("done", null, "Completed — packed, invoiced and paid.");
     }
   }
   if (!quotation) return at("proforma", null);
@@ -95,9 +92,9 @@ export function describePipeline(deal: PipelineDeal): PipelineView {
   const hrefs: Record<PipelineStep, string | null> = {
     quotation: quotation ? `/quotations/${quotation.id}` : null,
     proforma: order ? `/orders/${order.id}` : null,
-    batch_assignment: order ? (order.status === "confirmed" ? `/orders/${order.id}/assign-batches` : `/orders/${order.id}`) : null,
+    packing: order && order.status !== "cancelled" ? `/orders/${order.id}/packing` : null,
     commercial_invoice: invoice ? `/invoices/${invoice.id}` : null,
-    packing: invoice && invoice.status !== "cancelled" ? `/invoices/${invoice.id}/packing` : null,
+    complete: null,
   };
 
   return {
@@ -107,8 +104,8 @@ export function describePipeline(deal: PipelineDeal): PipelineView {
     steps: PIPELINE_STEPS.map((key, i) => {
       const state: StepState =
         key === "quotation" && !quotation && order ? "skipped" : i < currentIndex ? "done" : i === currentIndex ? "current" : "upcoming";
-      // Only steps already reached link anywhere; the packing page itself can be opened once a CI exists.
-      const reachable = state !== "upcoming" || (key === "packing" && !!hrefs.packing);
+      // Only steps already reached link anywhere.
+      const reachable = state !== "upcoming";
       return { key, label: PIPELINE_STEP_LABELS[key], state, href: reachable ? hrefs[key] : null };
     }),
   };
@@ -121,7 +118,6 @@ export function dealFromInvoice(inv: {
   orderId: string | null;
   orderStatus: OrderStatus | null;
   sourceQuotationId: string | null;
-  packingListId: string | null;
 }): PipelineDeal | null {
   if (!inv.orderId || !inv.orderStatus) return null; // legacy invoice without an order
   const live = inv.status !== "cancelled";
@@ -129,6 +125,5 @@ export function dealFromInvoice(inv: {
     quotation: inv.sourceQuotationId ? { id: inv.sourceQuotationId, status: "converted" } : null,
     order: { id: inv.orderId, status: inv.orderStatus },
     invoice: live ? { id: inv.id, status: inv.status } : null,
-    packingListId: live ? inv.packingListId : null,
   };
 }

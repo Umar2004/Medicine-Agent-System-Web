@@ -118,7 +118,7 @@ async function main() {
           ? sql`select product_id from app.order_items where order_id = ${id}::uuid`
           : kind === "invoice"
             ? sql`select product_id from app.invoice_items where invoice_id = ${id}::uuid`
-            : sql`select ii.product_id from app.invoice_items ii join app.packing_lists p on p.invoice_id = ii.invoice_id
+            : sql`select oi.product_id from app.order_items oi join app.packing_lists p on p.order_id = oi.order_id
                   where p.id = ${id}::uuid`;
   }
 
@@ -131,8 +131,8 @@ async function main() {
           ? sql`select customer_id from app.orders where id = ${id}::uuid`
           : kind === "invoice"
             ? sql`select o.customer_id from app.invoices i join app.orders o on o.id = i.order_id where i.id = ${id}::uuid`
-            : sql`select o.customer_id from app.packing_lists p join app.invoices i on i.id = p.invoice_id
-                  join app.orders o on o.id = i.order_id where p.id = ${id}::uuid`;
+            : sql`select o.customer_id from app.packing_lists p join app.orders o on o.id = p.order_id
+                  where p.id = ${id}::uuid`;
     const found = await rows(sql`
       select concat_ws(' | ', p.brand_name, p.generic_name, m.name) as t
         from app.products p left join app.manufacturers m on m.id = p.manufacturer_id where p.id in (${items})
@@ -168,9 +168,12 @@ async function main() {
                 where i.id = ${id}::uuid`;
         break;
       case "packing":
+        // Phase 7: the list belongs to the order — its batches (and, once invoiced, the CI's line costs).
         q = sql`select p.company_id, unnest(array[ii.supplier_price_lkr, b.cost_price]) as cost, s.name as batch_supplier
-                from app.packing_lists p left join app.invoice_items ii on ii.invoice_id = p.invoice_id
-                left join app.product_batches b on b.id = ii.batch_id left join app.suppliers s on s.id = b.supplier_id
+                from app.packing_lists p left join app.order_items oi on oi.order_id = p.order_id
+                left join app.invoice_items ii on ii.invoice_id = p.invoice_id
+                left join app.product_batches b on b.id = coalesce(ii.batch_id, oi.batch_id)
+                left join app.suppliers s on s.id = b.supplier_id
                 where p.id = ${id}::uuid`;
         break;
     }

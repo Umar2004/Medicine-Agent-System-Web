@@ -7,14 +7,15 @@ import { createInvoiceFromOrder } from "@/lib/invoices";
 import { NUMBER_CONSTRAINTS, withNumberRetry } from "@/lib/number-generator";
 import { orderActionContext } from "@/lib/order-actions";
 import { lockOrder } from "@/lib/orders";
-import { copyPackingListToNewInvoice } from "@/lib/packing-lists";
+import { attachPackingListToInvoice } from "@/lib/packing-lists";
 
 /**
  * Finalize → draft Commercial Invoice (CLAUDE.md §7.2, §7.12).
  * Requires batch_assigned (the PI was necessarily sent and confirmed to get there).
  * Order → invoiced, document_type → commercial_invoice. Sections the PI had OFF are recorded as
  * enforced on the CI (see createInvoiceFromOrder). Cancelling the invoice reverts both.
- * Re-finalizing after a cancelled CI copies that CI's packing list onto the new one.
+ * The order's packing list (made on the Packing page) is linked to the new CI, and its shipment reference becomes
+ * `AIR SHIPMENT {CI no.}` unless one was typed by hand (Phase 7). A cancelled CI's list simply stays on the order.
  */
 export const POST = handler<{ id: string }>(async (req, { params }) => {
   const { id, user, meta, companyId } = await orderActionContext(req, params, "manage_invoices");
@@ -29,12 +30,12 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
       if (missing > 0) throw errors.conflict("Every line needs a batch before finalizing.");
 
       const created = await createInvoiceFromOrder(tx, order, user.id);
-      const copied = await copyPackingListToNewInvoice(tx, id, { ...created, companyId: order.companyId });
+      const packing = await attachPackingListToInvoice(tx, order, created);
       await tx
         .update(orders)
         .set({ status: "invoiced", documentType: "commercial_invoice", updatedAt: new Date() })
         .where(eq(orders.id, id));
-      return { invoice: created, packingList: copied };
+      return { invoice: created, packingList: packing };
     }),
   );
 
@@ -51,12 +52,24 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
     auditLog({
       user,
       companyId,
-      actionType: ACTION_TYPES.PACKING_LIST_CREATED,
+      actionType: ACTION_TYPES.PACKING_LIST_UPDATED,
       entityName: "PackingList",
       entityId: packingList.id,
-      newValue: { invoiceId: invoice.id, copiedFromInvoice: packingList.fromInvoiceNumber },
+      oldValue: { shipmentReference: packingList.before },
+      newValue: {
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        shipmentReference: packingList.shipmentReference,
+        linkedAtFinalize: true,
+      },
       meta,
     });
   }
-  return ok({ ...invoice, packingListCopiedFrom: packingList?.fromInvoiceNumber ?? null }, { status: 201 });
+  return ok(
+    {
+      ...invoice,
+      packingList: packingList ? { id: packingList.id, shipmentReference: packingList.shipmentReference } : null,
+    },
+    { status: 201 },
+  );
 });

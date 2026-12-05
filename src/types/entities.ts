@@ -408,7 +408,14 @@ export interface OrderInvoiceRef {
   invoiceNumber: string;
   status: InvoiceStatus;
   createdAt: string;
-  packingListId: string | null;
+}
+
+/** The order's packing list (Phase 7: one per order, made on the Packing page). */
+export interface OrderPackingListRef {
+  id: string;
+  shipmentReference: string | null;
+  updatedAt: string;
+  lineCount: number;
 }
 
 export interface OrderDetail {
@@ -467,6 +474,7 @@ export interface OrderDetail {
   items: OrderItemDetail[];
   invoices: OrderInvoiceRef[];
   activeInvoice: OrderInvoiceRef | null;
+  packingList: OrderPackingListRef | null;
 }
 
 // ---------------------------------------------------------------- quotations (own table)
@@ -534,7 +542,6 @@ export interface QuotationDetail extends QuotationListItem {
     status: OrderStatus;
     activeInvoiceId: string | null;
     activeInvoiceStatus: InvoiceStatus | null;
-    packingListId: string | null;
   } | null;
   convertedAt: string | null;
   updatedAt: string;
@@ -682,27 +689,49 @@ export interface InvoiceDetail {
   updatedAt: string;
 }
 
-export interface PackingListSummary {
-  id: string;
-  invoiceId: string;
-  invoiceNumber: string;
-  invoiceStatus: InvoiceStatus;
+/** A row of the Packing page list (Phase 7): one per order from `confirmed` on, with its packing list if any. */
+export interface PackingOrderSummary {
+  orderId: string;
+  orderNumber: string;
+  orderStatus: OrderStatus;
   companyName: string;
   customerName: string | null;
+  packingListId: string | null;
   shipmentReference: string | null;
   totalCartons: string | null;
   date: string | null;
-  lineCount: number;
-  createdAt: string;
+  lineCount: number | null;
+  invoiceId: string | null;
+  invoiceNumber: string | null;
+  invoiceStatus: InvoiceStatus | null;
+  updatedAt: string;
+}
+
+export interface PackingListItemDetail {
+  id: string;
+  cartonStart: number | null;
+  cartonEnd: number | null;
+  /** null = "Other item" (free text). */
+  productId: string | null;
+  description: string | null;
+  packingDetails: string | null;
 }
 
 export interface PackingListDetail {
   id: string;
-  invoiceId: string;
+  orderId: string;
+  orderNumber: string;
+  orderStatus: OrderStatus;
+  /** The live CI it prints for; null before the invoice exists (or after it was cancelled). */
+  invoiceId: string | null;
+  invoiceNumber: string | null;
+  invoiceStatus: InvoiceStatus | null;
   companyId: string;
-  invoiceNumber: string;
-  invoiceStatus: InvoiceStatus;
   shipmentReference: string | null;
+  /** The invoice number once a live CI exists, else the PI number. */
+  printedNumber: string;
+  /** What the PDF prints: the typed reference, else `AIR SHIPMENT {printedNumber}`. */
+  printedReference: string;
   totalCartons: string | null;
   containerInfo: string | null;
   grossWeightKg: number | null;
@@ -712,5 +741,5 @@ export interface PackingListDetail {
   date: string | null;
   createdAt: string;
   updatedAt: string;
-  items: { id: string; cartonStart: number | null; cartonEnd: number | null; description: string | null; packingDetails: string | null }[];
+  items: PackingListItemDetail[];
 }

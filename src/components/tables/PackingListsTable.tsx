@@ -3,52 +3,90 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useRouter } from "next/navigation";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { DataTable } from "@/components/shared/DataTable";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { SearchInput } from "@/components/shared/SearchInput";
-import { InvoiceStatusBadge } from "@/components/shared/StatusBadge";
+import { InvoiceStatusBadge, OrderStatusBadge } from "@/components/shared/StatusBadge";
+import { Badge } from "@/components/ui/badge";
 import { useCompany } from "@/hooks/use-company";
 import { useServerTable } from "@/hooks/use-server-table";
 import { api } from "@/lib/api-client";
 import { formatDate } from "@/lib/format";
-import type { PackingListSummary } from "@/types/entities";
+import { cn } from "@/lib/utils";
+import type { PackingOrderSummary } from "@/types/entities";
 
+/** Packing states (`GET /api/packing-lists?state=`); "Packed" = batch_assigned. */
+const TABS = [
+  { state: "all", label: "All" },
+  { state: "to_pack", label: "To pack" },
+  { state: "packed", label: "Packed" },
+  { state: "invoiced", label: "Invoiced" },
+  { state: "completed", label: "Completed" },
+] as const;
+
+/**
+ * Sidebar "Packing" (Phase 7): confirmed orders and later, by packing state, with their packing list. A row opens
+ * the order's Packing page.
+ */
 export function PackingListsTable() {
   const router = useRouter();
   const { companyId, isAllCompanies } = useCompany();
-  const { params, search, setSearch, tableProps } = useServerTable({ id: "createdAt", desc: true });
+  const [tab, setTab] = useState(0);
+  const { params, search, setSearch, resetPage, tableProps } = useServerTable({ id: "updatedAt", desc: true });
+  const state = TABS[tab].state;
 
   const query = useQuery({
-    queryKey: ["packing-lists", companyId, params],
-    queryFn: () => api.list<PackingListSummary>("/api/packing-lists", params),
+    queryKey: ["packing-lists", "orders", companyId, state, params],
+    queryFn: () => api.list<PackingOrderSummary>("/api/packing-lists", { ...params, state }),
     placeholderData: keepPreviousData,
   });
 
-  const columns = useMemo<ColumnDef<PackingListSummary, unknown>[]>(() => {
-    const cols: ColumnDef<PackingListSummary, unknown>[] = [
+  const columns = useMemo<ColumnDef<PackingOrderSummary, unknown>[]>(() => {
+    const cols: ColumnDef<PackingOrderSummary, unknown>[] = [
       {
-        id: "invoiceNumber",
-        header: "Invoice",
+        id: "order",
+        header: "Order",
         enableSorting: false,
         cell: ({ row }) => (
           <div className="flex items-center gap-2">
-            <span className="font-mono text-xs font-medium">{row.original.invoiceNumber}</span>
-            <InvoiceStatusBadge status={row.original.invoiceStatus} />
+            <span className="font-mono text-xs font-medium">{row.original.orderNumber}</span>
+            <OrderStatusBadge status={row.original.orderStatus} />
           </div>
         ),
       },
       { id: "customer", header: "Customer", enableSorting: false, cell: ({ row }) => row.original.customerName ?? "—" },
-      { id: "shipment", header: "Shipment", enableSorting: false, cell: ({ row }) => row.original.shipmentReference ?? "—" },
-      { id: "cartons", header: "Cartons", enableSorting: false, cell: ({ row }) => row.original.totalCartons ?? "—" },
       {
-        id: "lines",
-        header: "Lines",
+        id: "packingList",
+        header: "Packing list",
         enableSorting: false,
-        cell: ({ row }) => <span className="font-mono">{row.original.lineCount}</span>,
+        cell: ({ row }) =>
+          row.original.packingListId ? (
+            <span>
+              {row.original.lineCount ?? 0} line{row.original.lineCount === 1 ? "" : "s"}
+              {row.original.totalCartons && <span className="text-text-secondary"> · {row.original.totalCartons}</span>}
+            </span>
+          ) : (
+            <Badge className="bg-warning/15 text-warning-text">Not made</Badge>
+          ),
       },
-      { id: "date", header: "Date", enableSorting: false, cell: ({ row }) => formatDate(row.original.date) },
+      { id: "shipment", header: "Shipment", enableSorting: false, cell: ({ row }) => row.original.shipmentReference ?? "—" },
+      {
+        id: "invoice",
+        header: "Invoice",
+        enableSorting: false,
+        cell: ({ row }) =>
+          row.original.invoiceNumber && row.original.invoiceStatus ? (
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-xs">{row.original.invoiceNumber}</span>
+              <InvoiceStatusBadge status={row.original.invoiceStatus} />
+            </div>
+          ) : (
+            "—"
+          ),
+      },
+      { id: "date", header: "Packing date", enableSorting: false, cell: ({ row }) => formatDate(row.original.date) },
     ];
     if (isAllCompanies) {
       cols.splice(1, 0, {
@@ -64,10 +102,30 @@ export function PackingListsTable() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Packing lists"
-        description="Carton details per invoice. Create one from an invoice's page (“Packing list” button)."
+        title="Packing"
+        description="Confirmed orders to pack, and their packing lists. Open an order to enter its packing list and batches."
       />
-      <SearchInput onSearch={setSearch} placeholder="Search invoice, shipment or customer…" />
+
+      <div className="flex flex-wrap gap-1 border-b">
+        {TABS.map((t, i) => (
+          <button
+            key={t.state}
+            type="button"
+            onClick={() => {
+              setTab(i);
+              resetPage();
+            }}
+            className={cn(
+              "-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors",
+              tab === i ? "border-primary text-primary" : "border-transparent text-text-secondary hover:text-foreground",
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <SearchInput onSearch={setSearch} placeholder="Search order, invoice, shipment or customer…" />
       {query.isError ? (
         <ErrorState error={query.error} />
       ) : (
@@ -76,9 +134,9 @@ export function PackingListsTable() {
           data={query.data?.data ?? []}
           totalCount={query.data?.totalCount ?? 0}
           isLoading={query.isLoading}
-          emptyMessage={search ? `No packing lists match “${search}”.` : "No packing lists yet."}
-          onRowClick={(p) => router.push(`/invoices/${p.invoiceId}/packing`)}
-          getRowId={(p) => p.id}
+          emptyMessage={search ? `No orders match “${search}”.` : "No orders in this state."}
+          onRowClick={(p) => router.push(`/orders/${p.orderId}/packing`)}
+          getRowId={(p) => p.orderId}
           {...tableProps}
         />
       )}

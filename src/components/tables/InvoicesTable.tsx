@@ -93,7 +93,7 @@ export function InvoicesTable() {
     <div className="space-y-6">
       <PageHeader
         title="Invoices"
-        description="Created from a proforma invoice once its batches are assigned. Cancelling one returns the PI to Batches assigned."
+        description="Created from a packed proforma invoice. Cancelling one returns the order to Packed."
       />
       <div className="flex flex-wrap items-center gap-3">
         <SearchInput onSearch={setSearch} placeholder="Search invoice, PI or customer…" />

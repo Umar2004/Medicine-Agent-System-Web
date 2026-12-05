@@ -1,9 +1,7 @@
 "use client";
 
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Sparkles } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AssignmentSummaryBar } from "@/components/batch-assignment/AssignmentSummaryBar";
@@ -21,71 +19,22 @@ import {
   type PackingStock,
 } from "@/components/batch-assignment/allocation";
 import { StockReceiptSheet } from "@/components/forms/StockReceiptSheet";
-import { ErrorState } from "@/components/shared/ErrorState";
-import { PageHeader } from "@/components/shared/PageHeader";
 import { rolesText } from "@/components/shared/PipelineProgress";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useCompany } from "@/hooks/use-company";
 import { usePermissions } from "@/hooks/use-permissions";
 import { showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
 import type { PermissionKey, Role } from "@/lib/constants";
-import { formatDate } from "@/lib/format";
 import type { LowStockWarning, OrderDetail, OrderItemDetail, ValidBatches } from "@/types/entities";
 
 /**
- * Packing / batch assignment for a confirmed PI (CLAUDE.md §7.8, Phase 5) — master-detail: product list on the
- * left, the selected line's batch rows on the right. Rows take existing batch stock or turn received stock into
- * new or topped-up batches. Saving needs every line assigned exactly its quantity. The draft is kept in
- * localStorage until it is saved.
+ * Section 2 of the Packing page (CLAUDE.md §7.8, Phases 5 + 7): batches for a `confirmed` or `batch_assigned` PI —
+ * master-detail: product list on the left, the selected line's batch rows on the right. Rows take existing batch
+ * stock or turn received stock into new or topped-up batches. Saving needs every line assigned exactly its quantity;
+ * it deducts stock (→ `batch_assigned`, "Packed"). The draft is kept in localStorage until it is saved.
+ * Mount with `key={`${order.id}:${order.updatedAt}`}` so a saved assignment starts a fresh form.
  */
-export function AssignBatches({ id }: { id: string }) {
-  const { companyId } = useCompany();
-  const order = useQuery({
-    queryKey: ["orders", "detail", id],
-    queryFn: () => api.get<OrderDetail>(`/api/orders/${id}`),
-  });
-
-  const back = (
-    <Button variant="ghost" size="sm" asChild className="-ml-2 text-muted-foreground">
-      <Link href={`/orders/${id}`}>
-        <ArrowLeft />
-        {order.data?.orderNumber ?? "Proforma invoice"}
-      </Link>
-    </Button>
-  );
-
-  if (order.isLoading) return <Skeleton className="h-96 w-full" />;
-  if (order.isError || !order.data) return <ErrorState error={order.error} />;
-  const o = order.data;
-
-  if (o.status !== "confirmed" && o.status !== "batch_assigned") {
-    return (
-      <div className="space-y-4">
-        {back}
-        <div className="rounded-lg border bg-card p-8 text-center text-sm text-text-secondary">
-          Batches can only be assigned once the customer has confirmed the proforma invoice. This one is {o.status.replace("_", " ")}.
-        </div>
-      </div>
-    );
-  }
-  if (companyId !== o.companyId) {
-    return (
-      <div className="space-y-4">
-        {back}
-        <div className="rounded-lg border bg-card p-8 text-center text-sm text-text-secondary">
-          Switch to {o.companyName} in the top bar to assign batches.
-        </div>
-      </div>
-    );
-  }
-  // Mounted once the order is loaded (client only), so the draft can be read on first render.
-  return <PackingForm key={`${o.id}:${o.updatedAt}`} order={o} back={back} />;
-}
-
-function PackingForm({ order: o, back }: { order: OrderDetail; back: React.ReactNode }) {
-  const router = useRouter();
+export function BatchesSection({ order: o }: { order: OrderDetail }) {
   const queryClient = useQueryClient();
   const { can } = usePermissions();
   const canReceive = can("receive_stock");
@@ -163,11 +112,10 @@ function PackingForm({ order: o, back }: { order: OrderDetail; back: React.React
     onSuccess: () => {
       clearDraft(o.id);
       setDirty(false);
-      toast.success(editing ? "Batch assignment updated — stock adjusted" : "Batches assigned successfully");
-      for (const key of ["orders", "quotations", "batches", "products", "stock-receipts", "dashboard"]) {
+      toast.success(editing ? "Batches updated — stock adjusted" : "Batches saved — the order is packed");
+      for (const key of ["orders", "quotations", "batches", "products", "stock-receipts", "packing-lists", "dashboard"]) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
-      router.push(`/orders/${o.id}`);
     },
     onError: (err) => showError(errorMessage(err), "Could not assign batches"),
   });
@@ -208,41 +156,38 @@ function PackingForm({ order: o, back }: { order: OrderDetail; back: React.React
 
   return (
     <div className="space-y-4">
-      <div>
-        {back}
-        <PageHeader
-          title={`${editing ? "Edit batches" : "Assign batches"} — ${o.orderNumber}`}
-          description={
-            editing
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">2. Batches</h2>
+          <p className="text-sm text-text-secondary">
+            {editing
               ? "Change the batches below and save. The previous assignment's stock is put back and the new batches are deducted in one step."
-              : `${o.customer.businessName || o.customer.name} · ${lines.length} product${lines.length === 1 ? "" : "s"} · Created ${formatDate(o.createdAt)} · Enter the batch number from each box label`
-          }
-          action={
-            <div className="flex flex-wrap items-center gap-4">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="text-primary"
-                disabled={!allLoaded || allDone}
-                title="Fills from batches that already have stock. Received stock needs the batch number from the box."
-                onClick={autoFillAll}
-              >
-                <Sparkles />
-                Auto-fill all from batches
-              </Button>
-              <div className="w-44 space-y-1.5">
-                <div className="text-right text-sm">
-                  <span className="font-mono font-medium">
-                    {counts.done} / {lines.length}
-                  </span>{" "}
-                  <span className="text-text-secondary">assigned</span>
-                </div>
-                <ProgressBar value={counts.done} max={lines.length} label="Products fully assigned" />
-              </div>
+              : `${lines.length} product${lines.length === 1 ? "" : "s"} · Enter the batch number from each box label. Saving deducts stock.`}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-4">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="text-primary"
+            disabled={!allLoaded || allDone}
+            title="Fills from batches that already have stock. Received stock needs the batch number from the box."
+            onClick={autoFillAll}
+          >
+            <Sparkles />
+            Auto-fill all from batches
+          </Button>
+          <div className="w-44 space-y-1.5">
+            <div className="text-right text-sm">
+              <span className="font-mono font-medium">
+                {counts.done} / {lines.length}
+              </span>{" "}
+              <span className="text-text-secondary">assigned</span>
             </div>
-          }
-        />
+            <ProgressBar value={counts.done} max={lines.length} label="Products fully assigned" />
+          </div>
+        </div>
       </div>
 
       {line && (

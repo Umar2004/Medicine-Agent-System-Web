@@ -4,13 +4,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Ban,
-  Boxes,
   Building2,
   CheckCircle2,
   CircleAlert,
   FileCheck2,
   FileText,
   Lock,
+  Package,
   PenTool,
   Pencil,
   Receipt,
@@ -58,7 +58,7 @@ export function OrderDetail({ id }: { id: string }) {
   const detailKey = ["orders", "detail", id];
   const action = useMutation({
     mutationFn: ({ name, body }: { name: Action; body?: unknown }) =>
-      api.post<Order | { id: string; invoiceNumber: string; packingListCopiedFrom: string | null }>(
+      api.post<Order | { id: string; invoiceNumber: string; packingList: { id: string; shipmentReference: string | null } | null }>(
         `/api/orders/${id}/${name}`,
         body ?? {},
       ),
@@ -88,7 +88,7 @@ export function OrderDetail({ id }: { id: string }) {
       }
       const messages: Record<Action, string> = {
         send: "Marked as sent to the customer",
-        confirm: "Proforma invoice confirmed — ready for batch assignment",
+        confirm: "Proforma invoice confirmed — ready for packing",
         "undo-batches": "Batch assignment undone — stock restored",
         cancel: "Order cancelled",
         finalize: "Invoice created",
@@ -96,7 +96,7 @@ export function OrderDetail({ id }: { id: string }) {
       };
       toast.success(messages[name]);
       if (name === "finalize" && "invoiceNumber" in result) {
-        if (result.packingListCopiedFrom) toast.info(`Packing list copied from previous invoice ${result.packingListCopiedFrom}`);
+        if (result.packingList?.shipmentReference) toast.info(`Packing list linked — ${result.packingList.shipmentReference}`);
         router.push(`/invoices/${result.id}`);
       }
     },
@@ -224,25 +224,38 @@ export function OrderDetail({ id }: { id: string }) {
         </Button>,
       );
     }
-    if (s === "confirmed" && can("approve_orders")) {
+    const canPack = can("approve_orders") || can("manage_packing_lists");
+    if (s === "confirmed" && canPack) {
       buttons.push(
-        <Button key="assign" asChild>
-          <Link href={`/orders/${o.id}/assign-batches`}>
-            <Boxes />
-            Assign batches
+        <Button key="pack" asChild>
+          <Link href={`/orders/${o.id}/packing`}>
+            <Package />
+            Pack order
+          </Link>
+        </Button>,
+      );
+    }
+    if (s === "batch_assigned" && canPack) {
+      buttons.push(
+        <Button key="edit-packing" variant="outline" asChild>
+          <Link href={`/orders/${o.id}/packing`}>
+            <Package />
+            Edit packing
+          </Link>
+        </Button>,
+      );
+    }
+    if ((s === "invoiced" || s === "completed") && (o.packingList || can("manage_packing_lists"))) {
+      buttons.push(
+        <Button key="packing" variant="outline" asChild>
+          <Link href={`/orders/${o.id}/packing`}>
+            <Package />
+            Packing list
           </Link>
         </Button>,
       );
     }
     if (s === "batch_assigned" && can("approve_orders")) {
-      buttons.push(
-        <Button key="edit-batches" variant="outline" asChild>
-          <Link href={`/orders/${o.id}/assign-batches`}>
-            <Boxes />
-            Edit batches
-          </Link>
-        </Button>,
-      );
       buttons.push(
         <Button
           key="undo"
@@ -252,7 +265,7 @@ export function OrderDetail({ id }: { id: string }) {
             if (
               await confirmAction({
                 title: "Undo batch assignment?",
-                text: "Assigned quantities go back into stock and the proforma invoice returns to Confirmed.",
+                text: "Assigned quantities go back into stock and the proforma invoice returns to Confirmed. The packing list is kept.",
                 confirmText: "Undo assignment",
               })
             )
@@ -280,6 +293,9 @@ export function OrderDetail({ id }: { id: string }) {
                 title: `Create the invoice for ${o.orderNumber}?`,
                 text:
                   "A draft invoice is created as an exact copy of this order. You can then add the parties and signature." +
+                  (o.packingList
+                    ? " The packing list is linked to the invoice."
+                    : " This order has no packing list yet — you can still add one on the Packing page.") +
                   (enforced.length
                     ? ` This PI left out ${enforced.join(", ")} — those must be completed on the invoice before it can be issued.`
                     : ""),
@@ -413,7 +429,6 @@ export function OrderDetail({ id }: { id: string }) {
           quotation: o.sourceQuotation ? { id: o.sourceQuotation.id, status: "converted" } : null,
           order: { id: o.id, status: s },
           invoice: o.activeInvoice ? { id: o.activeInvoice.id, status: o.activeInvoice.status } : null,
-          packingListId: o.activeInvoice?.packingListId ?? null,
         }}
       />
 

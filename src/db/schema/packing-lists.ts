@@ -1,15 +1,22 @@
 import { appSchema } from "./app-schema";
-import { date, index, integer, numeric, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { date, index, integer, numeric, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { companies } from "./companies";
 import { invoices } from "./invoices";
+import { orders } from "./orders";
+import { products } from "./products";
 
+/**
+ * One packing list per order (Phase 7): filled on the Packing page before the invoice. `invoice_id` = the CI it was
+ * printed for — set at finalize (re-pointed when a cancelled CI is replaced); NULL until then.
+ */
 export const packingLists = appSchema.table(
   "packing_lists",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    invoiceId: uuid("invoice_id")
+    orderId: uuid("order_id")
       .notNull()
-      .references(() => invoices.id),
+      .references(() => orders.id),
+    invoiceId: uuid("invoice_id").references(() => invoices.id),
     companyId: uuid("company_id")
       .notNull()
       .references(() => companies.id),
@@ -24,7 +31,11 @@ export const packingLists = appSchema.table(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("packing_lists_invoice_idx").on(t.invoiceId), index("packing_lists_company_idx").on(t.companyId)],
+  (t) => [
+    uniqueIndex("packing_lists_order_uq").on(t.orderId),
+    index("packing_lists_invoice_idx").on(t.invoiceId),
+    index("packing_lists_company_idx").on(t.companyId),
+  ],
 );
 
 export const packingListItems = appSchema.table(
@@ -36,7 +47,9 @@ export const packingListItems = appSchema.table(
       .references(() => packingLists.id, { onDelete: "cascade" }),
     cartonStart: integer("carton_start"),
     cartonEnd: integer("carton_end"),
-    description: text("description"),
+    /** The order product picked for the line; NULL = "Other item" (free text). */
+    productId: uuid("product_id").references(() => products.id),
+    description: text("description"), // printed text (filled from the product, editable)
     packingDetails: text("packing_details"), // free-text formula: "(10X1)X10CTN=100 CTN"
     sortOrder: integer("sort_order").notNull().default(0),
   },

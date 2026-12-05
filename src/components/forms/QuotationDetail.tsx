@@ -264,7 +264,6 @@ export function QuotationDetail({ id }: { id: string }) {
             q.convertedToOrder?.activeInvoiceId && q.convertedToOrder.activeInvoiceStatus
               ? { id: q.convertedToOrder.activeInvoiceId, status: q.convertedToOrder.activeInvoiceStatus }
               : null,
-          packingListId: q.convertedToOrder?.packingListId ?? null,
         }}
       />
 

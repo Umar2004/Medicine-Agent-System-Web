@@ -67,7 +67,7 @@ export const PERMISSION_LABELS: Record<PermissionKey, { label: string; hint: str
   },
   approve_proforma_invoices: { label: "Confirm proforma invoices", hint: "Confirm or reject proforma invoices" },
   manage_orders: { label: "Complete orders", hint: "Mark an invoiced order completed once payment is received" },
-  approve_orders: { label: "Assign batches", hint: "Assign, change and undo batches on confirmed proforma invoices" },
+  approve_orders: { label: "Pack orders (batches)", hint: "Enter, change and undo batches on the Packing page of confirmed proforma invoices" },
   manage_invoices: { label: "Manage invoices", hint: "Edit, issue and cancel invoices" },
   manage_products: { label: "Manage products", hint: "Create, edit and delete products" },
   manage_batches: { label: "Manage batches", hint: "Create, edit and delete batches and stock" },
@@ -162,12 +162,18 @@ export const ORDER_STATUSES = [
   "sent", // PI sent to customer
   "negotiating", // customer negotiating price
   "confirmed", // customer confirmed PI
-  "batch_assigned", // warehouse assigned batches (stock deducted)
+  "batch_assigned", // packed: batches entered, stock deducted — shown as "Packed" (Phase 7)
   "invoiced", // commercial invoice created
   "completed", // payment received, deal done
   "cancelled", // cancelled at any stage
 ] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
+/** Order statuses whose packing list can be created, edited or deleted (Phase 7) — not once completed or cancelled. */
+export const PACKING_LIST_EDITABLE_STATUSES: readonly OrderStatus[] = ["confirmed", "batch_assigned", "invoiced"];
+
+/** The printed shipment reference when none is typed (audit/08 §6.10): the PI number until the invoice exists. */
+export const shipmentReferenceFor = (documentNumber: string) => `AIR SHIPMENT ${documentNumber}`;
 
 /** Documents whose versions are snapshotted into `document_revisions`. */
 export const REVISION_DOCUMENT_TYPES = ["quotation", "proforma_invoice"] as const;

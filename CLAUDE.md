@@ -96,11 +96,12 @@ medicine-agent/
 │   │   │   │   └── [id]/
 │   │   │   │       ├── page.tsx       # View PI (send / confirm / batches / create CI)
 │   │   │   │       ├── edit/page.tsx  # Edit / revise PI
-│   │   │   │       └── assign-batches/page.tsx
+│   │   │   │       ├── packing/page.tsx   # Packing: packing list + batches (Phase 7)
+│   │   │   │       └── assign-batches/page.tsx  # → redirects to packing
 │   │   │   ├── invoices/              # CI
 │   │   │   │   ├── page.tsx
 │   │   │   │   ├── [id]/page.tsx
-│   │   │   │   └── [id]/packing/page.tsx
+│   │   │   │   └── [id]/packing/page.tsx  # → redirects to the order's packing page
 │   │   │   ├── supplier-prices/          # Supplier price comparison
 │   │   │   ├── bank-accounts/
 │   │   │   ├── reports/
@@ -295,7 +296,7 @@ COMPANY-SCOPED (Has company_id — filtered in ALL queries):
   ├── company_bank_details
   ├── supplier_price_history                (delivery costs since Phase 6: company_id NULL → shown in every company;
   │                                          older rows: company_id = the company whose order recorded the price)
-  └── packing_lists + packing_list_items
+  └── packing_lists + packing_list_items     (one per order since Phase 7; invoice_id = the CI it prints for)
 ```
 
 ### Tables
@@ -716,14 +717,16 @@ CREATE TABLE invoice_files (
   created_at            TIMESTAMPTZ DEFAULT NOW()
 );
 
--- ===================== PACKING LISTS (NEW) =====================
+-- ===================== PACKING LISTS =====================
+-- Phase 7: one per ORDER, filled on the Packing page before the invoice (migration 0014 backfilled order_id).
 
 CREATE TABLE packing_lists (
   id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  invoice_id            UUID NOT NULL REFERENCES invoices(id),
+  order_id              UUID NOT NULL REFERENCES orders(id),   -- UNIQUE (packing_lists_order_uq)
+  invoice_id            UUID REFERENCES invoices(id),          -- set at finalize (re-pointed after a cancelled CI); NULL before
   company_id            UUID NOT NULL REFERENCES companies(id),
-  shipment_reference    TEXT,
-  total_cartons         TEXT,
+  shipment_reference    TEXT,       -- empty → prints "AIR SHIPMENT {PI no. / CI no.}"; at finalize empty/default → "AIR SHIPMENT {CI no.}"
+  total_cartons         TEXT,       -- typed (e.g. "2800CTN"), never computed
   container_info        TEXT,
   gross_weight_kg       DECIMAL(10,2),
   net_weight_kg         DECIMAL(10,2),
@@ -739,7 +742,8 @@ CREATE TABLE packing_list_items (
   packing_list_id       UUID NOT NULL REFERENCES packing_lists(id) ON DELETE CASCADE,
   carton_start          INTEGER,
   carton_end            INTEGER,
-  description           TEXT,
+  product_id            UUID REFERENCES products(id),  -- the order product picked; NULL = "Other item"
+  description           TEXT,       -- printed text (filled from the product, editable)
   packing_details       TEXT,       -- Formula: "(10X1)X10CTN=100 CTN"
   sort_order            INTEGER DEFAULT 0
 );
@@ -853,11 +857,11 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 | QT → PI | convert | `manage_proforma_invoices` |
 | PI | create directly / edit / revise / mark sent / delete draft / cancel (before batches) | `manage_proforma_invoices` |
 | PI | confirm (customer agreed) | `approve_proforma_invoices` |
-| PI | assign batches / undo batches / cancel when `batch_assigned` | `approve_orders` |
+| PI | packing: batches on the Packing page / undo batches / cancel when `batch_assigned` | `approve_orders` |
+| PI | packing list (from `confirmed` until the order is completed; also after the CI) | `manage_packing_lists` |
 | PI → CI | create commercial invoice (finalize) | `manage_invoices` |
 | CI | edit draft / issue / cancel | `manage_invoices` |
 | CI | complete (payment received) | `manage_orders` |
-| CI | packing list | `manage_packing_lists` |
 
 - `manage_*` keys control create/update/delete. **Read access** is granted by sidebar visibility — any role that can see a page can read its data.
 - `manage_cost_prices` — see and enter the internal cost per unit (LKR + wholesale/retail) of deliveries: required on
@@ -938,13 +942,13 @@ QUOTATION (QT)              quotations table — /quotations
   - Accept, then "Convert to PI" → creates a draft PI with the same lines (QT → converted)
 
 PROFORMA INVOICE (PI)       orders row, document_type = proforma_invoice — /orders
-  draft → sent → negotiating → confirmed → batch_assigned
+  draft → sent → negotiating → confirmed → batch_assigned (shown "Packed")
   - Created from a QT conversion OR directly (some clients skip the quotation)
   - Optional sections (freight / bank / other details) default ON
   - Confirm = the customer agreed to the terms (no stock movement; no cost needed since Phase 6)
   - Changes are made by editing directly: editing a sent PI creates a revision and moves it to negotiating; re-send it
-  - Batch assignment happens here: confirmed → batch_assigned, stock deducted
-  - Undo batches: stock restored, back to confirmed
+  - Packing happens here (Phase 7, below): confirmed → batch_assigned ("Packed"), stock deducted
+  - Undo batches: stock restored, back to confirmed (the packing list is kept)
   - Deleting a draft PI that came from a QT puts that QT back to accepted
 
 COMMERCIAL INVOICE (CI)     same orders row, document_type = commercial_invoice + invoices row — /invoices
@@ -953,16 +957,27 @@ COMMERCIAL INVOICE (CI)     same orders row, document_type = commercial_invoice 
   - Add invoice parties (consignee / notify / ordering), e-signature, bank details
   - Sections the PI left OFF are enforced: they must be filled before the CI can be issued
   - Complete = payment received (only once the CI is issued)
-  - Cancel the CI → order back to batch_assigned + proforma_invoice (stock stays deducted);
-    finalizing again creates a new CI with a new number and copies the previous CI's packing list
-    (shipment reference updated to the new number). Cancelling the CI of a completed order shows an
-    extra "this will reopen a paid order" warning first.
+  - Cancel the CI → order back to batch_assigned + proforma_invoice (stock stays deducted, the packing
+    list stays on the order); finalizing again creates a new CI with a new number and re-links the packing
+    list (a default shipment reference moves to the new number). Cancelling the CI of a completed order
+    shows an extra "this will reopen a paid order" warning first.
 
-PACKING                     packing_lists row per CI — /invoices/[id]/packing
+PACKING (Phase 7)           /orders/[id]/packing — between Confirm and Invoice (OrderPacking.tsx)
+  1. Packing list (manage_packing_lists, PackingListSection) — one packing_lists row per ORDER. Lines: carton
+     from–to · item picked from the order's products (brand + unit; fills the editable description) or "Other
+     item" · packing details. Same product on several lines OK; reorder/remove. Typed summary: total cartons,
+     container info, gross/net weight, CBM, marks, date ("Carton ranges add up to N" is only a hint). Warning
+     (not a block) for order products on no line. No stock effect. Editable from confirmed until the order is
+     completed or cancelled (also after the CI is issued — every edit audited PackingListUpdated).
+  2. Batches (approve_orders, BatchesSection = the Phase 5 rows, §7.8) — confirmed / batch_assigned only;
+     saving deducts stock → "Packed". After both: "Packed — create the invoice".
+  - Finalize links the list to the CI; an empty or default reference (AIR SHIPMENT {PI no. or an earlier CI
+    no.}) becomes AIR SHIPMENT {CI no.}; a typed one is kept (attachPackingListToInvoice).
+  - Sidebar "Packing" lists orders from confirmed on by state (To pack · Packed · Invoiced · Completed).
 ```
 
-**Pipeline UI:** `PipelineProgress` (QT, PI, CI and packing pages) shows the five steps with links between the
-deal's documents. The next step comes from `describePipeline` in `src/lib/pipeline.ts`; if the viewer lacks its
+**Pipeline UI:** `PipelineProgress` (QT, PI, packing and CI pages) shows the five steps
+`Quotation → Proforma invoice → Packing → Invoice → Complete` with links between the deal's documents. The next step comes from `describePipeline` in `src/lib/pipeline.ts`; if the viewer lacks its
 permission, a hand-off banner names the roles that hold it (`GET /api/permissions/holders`, live grants).
 
 ### 7.3 Number Generation
@@ -1022,7 +1037,8 @@ supplierId? }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one tra
 - **Undo / cancel / edit** (`releaseBatches`): stock goes back to the **batches** (not receipts), intakes stay (and
   so does the batch cost)
 - On the Commercial Invoice PDF, MFD/EXP come from the **assigned batch**, not the PI
-- Page `/orders/[id]/assign-batches` (`AssignBatches` + `src/components/batch-assignment/`): product list (search, status
+- Section 2 of the Packing page `/orders/[id]/packing` (`BatchesSection` + `src/components/batch-assignment/`;
+  the old `/orders/[id]/assign-batches` redirects there): product list (search, status
   filters, done → partial → pending) beside the selected line's `BatchRowsTable` (batch no. suggests the product's
   known batches; MFD/EXP locked when the batch is recorded; source Batch stock / Received (new or top-up); supplier
   "Oldest receipts first" or "Name — N left"; Enter → next field, last field → new row), a pool box (received +
@@ -1047,6 +1063,7 @@ supplierId? }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one tra
 - **Delete:** only `draft` quotations and `draft` PIs (soft delete). Deleting a draft PI converted from a QT reopens that QT (`accepted`).
 - **Cancel a PI:** `POST /api/orders/[id]/cancel` — from `draft`, `sent`, `negotiating`, `confirmed` or `batch_assigned`
   - If `batch_assigned`: releases the batches (restores stock) first, then `status=cancelled`
+  - The packing list stays on a cancelled order but can no longer be edited or deleted (same once `completed`)
 - An `invoiced` order can't be cancelled directly — cancel its commercial invoice first.
 - **Order number:** a PI keeps its `PI-…` number when it becomes a CI.
 
@@ -1063,6 +1080,8 @@ supplierId? }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one tra
 ### 7.12 Invoice Creation from Order
 
 - Items and quantities are an **exact copy** from the order — no changes at finalize
+- Needs the order packed (`batch_assigned`); the packing list is optional but, if made, is linked to the CI and its
+  default shipment reference becomes `AIR SHIPMENT {CI no.}` (§7.2 PACKING)
 - If changes needed: cancel invoice, undo batches if needed, revise the PI, re-finalize
 - Parties at finalize: consignee from the customer record; notify + ordering copied from the customer's latest
   **issued** invoice in the company (none → only `notify_contact_person` = customer's contact person). On the draft,
@@ -1236,7 +1255,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | POST | `/api/orders/[id]/assign-batches` | `{ allocations: [{ orderItemId, rows }] }` (§7.8) — `confirmed` → `batch_assigned`, received stock turned into batches, stock deducted (lines may split across batches). On a `batch_assigned` PI it **edits**: releases the current assignment and applies the new one in one transaction (`applyBatchAssignment`) |
 | POST | `/api/orders/[id]/undo-batches` | `batch_assigned` → `confirmed`, stock restored |
 | POST | `/api/orders/[id]/cancel` | Cancel PI (restores stock if `batch_assigned`) |
-| POST | `/api/orders/[id]/finalize` | `batch_assigned` → `invoiced`, document_type → `commercial_invoice`; creates a draft CI (→ `packingListCopiedFrom` when a cancelled CI's packing list was carried over) |
+| POST | `/api/orders/[id]/finalize` | `batch_assigned` → `invoiced`, document_type → `commercial_invoice`; creates a draft CI and links the order's packing list (→ `packingList: { id, shipmentReference }`, audited `PackingListUpdated`) |
 | POST | `/api/orders/[id]/complete` | `invoiced` → `completed` (CI must be issued) |
 | GET | `/api/orders/[id]/pdf` | Proforma Invoice PDF |
 | GET | `/api/orders/[id]/invoice-preview` | `batch_assigned` only: the CI as it will be (batches, parties via `invoicePartiesForOrder`, bank, signature), watermarked PREVIEW; creates nothing |
@@ -1269,10 +1288,10 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 ### Packing Lists (COMPANY-SCOPED)
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/packing-lists?invoiceId=` | Get by invoice |
-| POST | `/api/packing-lists` | Create |
-| PUT/DELETE | `/api/packing-lists/[id]` | Update / delete |
-| GET | `/api/packing-lists/[id]/pdf` | Packing List PDF |
+| GET | `/api/packing-lists?state=all\|to_pack\|packed\|invoiced\|completed&orderId=&search=` | One row per order from `confirmed` on, with its packing list and live CI (Packing page list) |
+| POST | `/api/packing-lists` | Create for an order (`{ orderId, … }`): one per order, order `confirmed` / `batch_assigned` / `invoiced`; line products must be on the order |
+| GET/PUT/DELETE | `/api/packing-lists/[id]` | Detail / update / hard delete — blocked once the order is completed or cancelled; every update audited |
+| GET | `/api/packing-lists/[id]/pdf` | Packing List PDF (before the invoice: with the PI number) |
 
 ### Dashboard
 | Method | Route | Description |
@@ -1316,7 +1335,9 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 1. **Quotation** — A4 Landscape (QT; only the sections switched on)
 2. **Proforma Invoice** — A4 Landscape (PI)
 3. **Invoice** (CI) — A4 Landscape, with parties + signature. Printed heading and UI name are just "INVOICE" / "Invoice"; internally it stays `commercial_invoice`
-4. **Packing List** — A4 Portrait
+4. **Packing List** — A4 Portrait, the client's sample layout (audit/08 §6.10): "PACKING LIST", the shipment reference
+   centred bold underlined, Carton No · Description of Item · Packing Details, the summary (Total Number of Cartons +
+   container info, Gross/Net Weight, CBM, Marks), date bottom-left. No batch, supplier, GRN or cost
 
 ### Approach: Puppeteer
 
@@ -1353,7 +1374,7 @@ Features: 5-min cache, Excel/PDF export, owner cross-company view, time-series b
 
 | Feature | Notes |
 |---------|-------|
-| Packing Details | Linked to invoice, carton ranges, weights, CBM, packing formula |
+| Packing Details | One per order (Packing page, before the invoice), carton ranges, item from the order, weights, CBM, packing formula |
 | Invoice Parties | Consignee/Notify/Ordering — free-text per invoice |
 | E-Signature | Image upload (PNG/JPG) to Supabase, placed on PDF |
 | Quotation Rejection | Reject the quotation outright with a reason (PIs have no reject — edit or cancel instead) |

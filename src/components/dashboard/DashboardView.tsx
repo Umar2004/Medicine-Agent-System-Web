@@ -213,10 +213,10 @@ export function DashboardView() {
               href={canSee("/orders") ? "/orders" : undefined}
             />
             <StatTile
-              label="Awaiting batches"
+              label="Awaiting packing"
               value={String(d.kpis.awaitingBatches)}
               icon={Boxes}
-              href={canSee("/orders") ? "/orders" : undefined}
+              href={canSee("/packing") ? "/packing" : canSee("/orders") ? "/orders" : undefined}
               note={`${d.kpis.readyToInvoice} ready to invoice`}
             />
             <StatTile

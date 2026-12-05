@@ -132,8 +132,6 @@ export async function getQuotationDetail(id: string, companyId: string | null) {
               and i.is_deleted = false and i.status <> 'cancelled' order by i.created_at desc limit 1)`,
             activeInvoiceStatus: sql<InvoiceStatus | null>`(select i.status from app.invoices i where i.order_id = app.orders.id
               and i.is_deleted = false and i.status <> 'cancelled' order by i.created_at desc limit 1)`,
-            packingListId: sql<string | null>`(select p.id from app.packing_lists p join app.invoices i on i.id = p.invoice_id
-              where i.order_id = app.orders.id and i.is_deleted = false and i.status <> 'cancelled' order by i.created_at desc limit 1)`,
           })
           .from(orders)
           .where(eq(orders.id, q.convertedToOrderId))

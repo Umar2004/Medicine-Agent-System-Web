@@ -9,6 +9,7 @@ import {
   manufacturers,
   orderItems,
   orders,
+  packingListItems,
   packingLists,
   productBatches,
   products,
@@ -99,7 +100,7 @@ export async function getOrderDetail(id: string, companyId: string | null) {
     .limit(1);
   if (!order) return null;
 
-  const [[customer], [company], bank, items, invoiceRows, sourceQuotation, names, signature] = await Promise.all([
+  const [[customer], [company], bank, items, invoiceRows, sourceQuotation, names, signature, [packingList]] = await Promise.all([
     db.select(customerSummaryColumns).from(customers).where(eq(customers.id, order.customerId)),
     db.select({ id: companies.id, name: companies.name }).from(companies).where(eq(companies.id, order.companyId)),
     getBankSummary(order.bankDetailId),
@@ -136,10 +137,8 @@ export async function getOrderDetail(id: string, companyId: string | null) {
         invoiceNumber: invoices.invoiceNumber,
         status: invoices.status,
         createdAt: invoices.createdAt,
-        packingListId: packingLists.id,
       })
       .from(invoices)
-      .leftJoin(packingLists, eq(packingLists.invoiceId, invoices.id))
       .where(and(eq(invoices.orderId, id), eq(invoices.isDeleted, false)))
       .orderBy(desc(invoices.createdAt)),
     order.convertedFromQuotationId
@@ -157,6 +156,17 @@ export async function getOrderDetail(id: string, companyId: string | null) {
           .where(eq(signatures.id, order.signatureId))
           .then((r) => r[0] ?? null)
       : Promise.resolve(null),
+    // The order's packing list (Phase 7: one per order, made on the Packing page).
+    db
+      .select({
+        id: packingLists.id,
+        shipmentReference: packingLists.shipmentReference,
+        updatedAt: packingLists.updatedAt,
+        lineCount: sql<number>`(select count(*)::int from ${packingListItems} where ${packingListItems.packingListId} = ${packingLists.id})`,
+      })
+      .from(packingLists)
+      .where(eq(packingLists.orderId, id))
+      .limit(1),
   ]);
 
   return {
@@ -214,6 +224,7 @@ export async function getOrderDetail(id: string, companyId: string | null) {
     items,
     invoices: invoiceRows,
     activeInvoice: invoiceRows.find((i) => i.status !== "cancelled") ?? null,
+    packingList: packingList ?? null,
   };
 }
 export type OrderDetail = NonNullable<Awaited<ReturnType<typeof getOrderDetail>>>;

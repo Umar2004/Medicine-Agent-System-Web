@@ -5,7 +5,7 @@ import { CommercialInvoice } from "@/components/pdf/CommercialInvoice";
 import { PackingList } from "@/components/pdf/PackingList";
 import { ProformaInvoice, type ProformaData } from "@/components/pdf/ProformaInvoice";
 import { QuotationPdf } from "@/components/pdf/QuotationPdf";
-import { customers, db, invoices, orders, signatures } from "@/db";
+import { customers, db, orders, signatures } from "@/db";
 import { errors } from "@/lib/api";
 import { getCompanyProfile, imageDataUri } from "@/lib/company-profile";
 import { getInvoiceDetail, invoicePartiesForOrder } from "@/lib/invoices";
@@ -296,29 +296,19 @@ export async function invoicePdf(id: string, companyId: string | null): Promise<
   };
 }
 
+/** Packing list PDF (Phase 7): previewable before the invoice exists — it then carries the PI number. */
 export async function packingListPdf(id: string, companyId: string | null): Promise<PdfDocument | null> {
   const pl = await getPackingList(id, companyId);
   if (!pl) return null;
-  const [[inv], company] = await Promise.all([
-    db
-      .select({
-        name: invoices.consigneeName,
-        address: invoices.consigneeAddress,
-        country: invoices.consigneeCountry,
-      })
-      .from(invoices)
-      .where(eq(invoices.id, pl.invoiceId)),
-    getCompanyProfile(pl.companyId),
-  ]);
+  const company = await getCompanyProfile(pl.companyId);
 
   return {
     element: createElement(PackingList, {
       company,
       data: {
-        invoiceNumber: pl.invoiceNumber,
-        shipmentReference: pl.shipmentReference,
+        documentNumber: pl.printedNumber,
+        shipmentReference: pl.printedReference,
         date: pl.date,
-        consignee: [inv?.name ?? null, inv?.address ?? null, inv?.country ?? null],
         totalCartons: pl.totalCartons,
         containerInfo: pl.containerInfo,
         grossWeightKg: pl.grossWeightKg,
@@ -334,8 +324,8 @@ export async function packingListPdf(id: string, companyId: string | null): Prom
       },
     }),
     options: {
-      footerLabel: `Packing list · Invoice ${pl.invoiceNumber} · ${company.name}`,
-      filename: `PackingList-${pl.invoiceNumber}.pdf`,
+      footerLabel: `Packing list · ${pl.printedNumber} · ${company.name}`,
+      filename: `PackingList-${pl.printedNumber}.pdf`,
     },
   };
 }

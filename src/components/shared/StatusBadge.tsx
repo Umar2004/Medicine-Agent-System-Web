@@ -6,7 +6,7 @@ const ORDER: Record<OrderStatus, { label: string; className: string }> = {
   sent: { label: "Sent", className: "bg-info/10 text-info-text" },
   negotiating: { label: "Negotiating", className: "bg-warning/15 text-warning-text" },
   confirmed: { label: "Confirmed", className: "bg-success/15 text-success-text" },
-  batch_assigned: { label: "Batches assigned", className: "bg-primary-light text-primary" },
+  batch_assigned: { label: "Packed", className: "bg-primary-light text-primary" },
   invoiced: { label: "Invoiced", className: "bg-violet/15 text-violet-text" },
   completed: { label: "Completed", className: "bg-success/15 text-success-text" },
   cancelled: { label: "Cancelled", className: "bg-muted text-text-secondary line-through" },
