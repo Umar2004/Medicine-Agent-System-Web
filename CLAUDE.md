@@ -866,8 +866,8 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 - `manage_*` keys control create/update/delete. **Read access** is granted by sidebar visibility — any role that can see a page can read its data.
 - `manage_cost_prices` — see and enter the internal cost per unit (LKR + wholesale/retail) of deliveries: required on
   the Receive-stock sheet for these users, Cost column + "Cost missing" filter on Stock Receiving, `PUT
-  /api/stock-receipts/[id]/cost` at any time; and the invoice cost per line + total invoice cost on the CI page.
-  Without it the API leaves the cost fields out (`receiptCostVisibility`, `{ costs }` on `getInvoiceDetail`) and a new
+  /api/stock-receipts/[id]/cost` at any time. The CI page no longer shows cost (Phase 7b); the invoice API still
+  returns the snapshot cost to these users. Without it the API leaves the cost fields out (`receiptCostVisibility`, `{ costs }` on `getInvoiceDetail`) and a new
   receipt is saved without cost ("Cost missing"). QT/PI lines have no cost (Phase 6).
 - `receive_stock` — record, edit and delete stock receipts (`/stock-receipts`), and create a supplier from the
   Receive-stock sheet (`POST /api/suppliers` accepts `manage_suppliers` **or** `receive_stock`). Reading receipts needs
@@ -916,7 +916,7 @@ COST (what we pay, LKR) is entered at RECEIVING (Phase 6, audit/08 §13.4) — i
            price_type = the latest costed intake's. Recomputed on packing (applyBatchAssignment) and on a cost edit
            (recomputeBatchCosts in src/lib/stock-receipts.ts). Batches without intakes keep their legacy cost.
   Invoice ── finalize copies the batch cost to invoice_items.supplier_price_lkr / cost_price_type (snapshot: later
-             delivery cost edits don't change it). CI page: cost per line, total invoice cost, "N lines without cost".
+             delivery cost edits don't change it). Not shown on the CI page (Phase 7b) — kept for the reports (Phase 8).
 
 NO customer-level pricing table exists.
 ```
@@ -1024,13 +1024,14 @@ Legacy rows imported from the .NET app keep their numbers (`QUOT-0000001`, `INV 
 
 Batches are entered at packing (Phase 5). Each PI line gets **batch rows** (batch no. from the box label · MFD · EXP ·
 qty), sent as `{ source: "existing", batchId, quantity }` or `{ source: "received", batchNumber, mfd, exp, quantity,
-supplierId? }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one transaction):
-- **Received** rows turn unbatched stock into a batch: open receipts locked `FOR UPDATE` and drawn **oldest first**
-  (`received_at`, `id`), only the row's supplier's receipts when one is picked (rows with a supplier are served first).
-  Receipts are not linked to orders. The batch is matched on (product, batch number, case-insensitive): new → created;
+receiptId }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one transaction):
+- **Received** rows turn unbatched stock into a batch, drawn from **one delivery** (`receiptId`, required, Phase 7b):
+  the chosen receipts are locked `FOR UPDATE`; deleted / other product → 409 / 400; a delivery without enough left for
+  all rows that use it → 409 naming product, delivery date and supplier. To take more than one delivery has, the UI
+  adds another row (same batch number allowed) on the next delivery. Receipts are not linked to orders. The batch is matched on (product, batch number, case-insensitive): new → created;
   existing → **topped up** (also zero-stock), but its stored MFD/EXP must match (409 "recorded as …"); deleted /
   inactive / expired → blocked (a deleted batch can be restored on the Batches page, `manage_batches`). Each draw →
-  `batch_intakes` (+ audit `BatchCreatedFromReceipt` per batch). Not enough → 409 naming product (and supplier)
+  `batch_intakes` (+ audit `BatchCreatedFromReceipt` per batch)
 - Then every row is a batch draw: batches locked, active / not expired / stock checked (409 "Stock changed"),
   deducted, lines split per batch, batch costs recomputed from their intakes (§7.1), status → `batch_assigned`.
   No supplier price history here (it is written per delivery since Phase 6)
@@ -1039,16 +1040,20 @@ supplierId? }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one tra
 - On the Commercial Invoice PDF, MFD/EXP come from the **assigned batch**, not the PI
 - Section 2 of the Packing page `/orders/[id]/packing` (`BatchesSection` + `src/components/batch-assignment/`;
   the old `/orders/[id]/assign-batches` redirects there): product list (search, status
-  filters, done → partial → pending) beside the selected line's `BatchRowsTable` (batch no. suggests the product's
-  known batches; MFD/EXP locked when the batch is recorded; source Batch stock / Received (new or top-up); supplier
-  "Oldest receipts first" or "Name — N left"; Enter → next field, last field → new row), a pool box (received +
-  batch stock, shared by every line of the product), `ExistingBatchesStrip` (MFD/EXP matches first, then FEFO; Use),
+  filters, done → partial → pending) beside the selected line's `BatchRowsTable` (batch no. suggests usable
+  batches with stock still available on the page — a zero-stock number typed by hand is a top-up; MFD/EXP locked when
+  the batch is recorded; source Batch stock / Received (new or top-up); **Delivery** select "03 Dec 2026 · Supplier ·
+  300 left", oldest first, a new row pre-selects the oldest delivery with stock left after the other rows (the first
+  edit stores it), "left" counts live across rows and lines of the product, a row can't exceed its delivery; Enter →
+  next field, last field → new row), a pool box (received + batch stock, shared by every line of the product),
+  `ExistingBatchesStrip` (only batches with available stock > 0; MFD/EXP matches first, then FEFO; Use),
   a "not enough stock" strip (Receive stock with `receive_stock`, else the roles that hold it) and near-expiry
   warnings. Auto-fill uses existing batch stock only (received stock needs the box's number). The draft is kept in
   localStorage per order ("Draft restored" toast + Discard). Next and "Save all assignments" stay disabled until each
   line's assigned quantity equals its requested quantity exactly and every row is valid
 - Data: `GET /api/products/[id]/valid-batches` → `batches` (usable), `knownBatches` (all, incl. deleted / inactive /
-  expired / zero-stock) and `received` (open quantity per supplier)
+  expired / zero-stock) and `received` (`{ total, receipts }`: open deliveries — receipt id, received date, supplier,
+  remaining — oldest first; no GRN number or cost)
 
 ### 7.9 Low Stock Threshold
 
@@ -1198,7 +1203,7 @@ export const ACTION_TYPES = {
 |--------|-------|-------------|
 | GET | `/api/products` | List (paginated, search) |
 | GET/POST/PUT/DELETE | `/api/products/[id]` | CRUD |
-| GET | `/api/products/[id]/valid-batches` | Packing data: usable batches (active, in stock, not expired) + `knownBatches` (all) + `received` (unbatched per supplier) |
+| GET | `/api/products/[id]/valid-batches` | Packing data: usable batches (active, in stock, not expired) + `knownBatches` (all) + `received` (open deliveries, oldest first) |
 | GET | `/api/products/[id]/best-supplier-price` | Best supplier price |
 | GET | `/api/products/[id]/supplier-history` | Price history |
 

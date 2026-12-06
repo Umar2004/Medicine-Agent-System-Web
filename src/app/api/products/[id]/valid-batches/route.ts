@@ -12,7 +12,8 @@ import { getRequestMeta } from "@/lib/request-meta";
  * - `batches`: usable for assignment — stock > 0, active, not expired, earliest expiry first;
  * - `knownBatches`: every batch of the product (incl. zero-stock, inactive, expired and deleted) so a typed batch
  *   number can be matched: MFD/EXP locked, or the reason it can't be used;
- * - `received`: unbatched stock (open receipts) per supplier, which packing turns into batches.
+ * - `received`: unbatched stock per delivery (open receipts, oldest first), which packing turns into batches — a
+ *   received row picks one delivery (Phase 7b). No GRN number or cost.
  */
 export const GET = handler<{ id: string }>(async (req, { params }) => {
   const id = requireUuid((await params).id, "Product");
@@ -63,10 +64,11 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
       .orderBy(asc(productBatches.batchNumber)),
     db
       .select({
+        receiptId: stockReceipts.id,
+        receivedAt: stockReceipts.receivedAt,
         supplierId: stockReceipts.supplierId,
         supplierName: suppliers.name,
-        remaining: sql<number>`sum(${stockReceipts.quantityRemaining})::int`,
-        oldest: sql<string>`min(${stockReceipts.receivedAt})`,
+        remaining: stockReceipts.quantityRemaining,
       })
       .from(stockReceipts)
       .innerJoin(suppliers, eq(suppliers.id, stockReceipts.supplierId))
@@ -77,19 +79,14 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
           gt(stockReceipts.quantityRemaining, 0),
         ),
       )
-      .groupBy(stockReceipts.supplierId, suppliers.name)
-      .orderBy(sql`min(${stockReceipts.receivedAt})`),
+      .orderBy(asc(stockReceipts.receivedAt), asc(stockReceipts.id)),
   ]);
 
-  const receivedSuppliers = receivedRows.map((r) => ({
-    supplierId: r.supplierId,
-    supplierName: r.supplierName,
-    remaining: Number(r.remaining),
-  }));
+  const receipts = receivedRows.map((r) => ({ ...r, receivedAt: r.receivedAt.toISOString() }));
   return ok({
     product,
     batches,
     knownBatches,
-    received: { total: receivedSuppliers.reduce((n, r) => n + r.remaining, 0), suppliers: receivedSuppliers },
+    received: { total: receipts.reduce((n, r) => n + r.remaining, 0), receipts },
   });
 });

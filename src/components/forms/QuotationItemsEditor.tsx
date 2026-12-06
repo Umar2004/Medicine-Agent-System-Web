@@ -183,14 +183,14 @@ export function QuotationItemsEditor({
         {/* Long documents scroll inside this box (header and Sub Total stay pinned) so the wizard's
             step buttons below stay on screen. */}
         <div className="max-h-[60vh] overflow-auto scroll-smooth rounded-lg border">
-          <table className="w-full min-w-[760px] text-sm">
+          <table className="w-full min-w-[810px] text-sm">
             <thead className="sticky top-0 z-10 bg-muted text-xs text-text-secondary">
               <tr>
                 <th className="w-8 px-2 py-2 text-left font-medium">#</th>
                 <th className="px-2 py-2 text-left font-medium">Product</th>
                 {showMfd && <th className="w-[104px] px-2 py-2 text-left font-medium">MFD</th>}
                 {showExp && <th className="w-[104px] px-2 py-2 text-left font-medium">EXP</th>}
-                <th className="w-20 px-2 py-2 text-left font-medium">Qty</th>
+                <th className="w-32 px-2 py-2 text-right font-medium">Qty</th>
                 <th className="w-20 px-2 py-2 text-left font-medium">Unit</th>
                 <th className="w-24 px-2 py-2 text-left font-medium">Price (USD)</th>
                 <th className="w-24 px-2 py-2 text-right font-medium">Line total</th>
@@ -268,7 +268,8 @@ export function QuotationItemsEditor({
                         type="number"
                         min={1}
                         step={1}
-                        className="font-mono"
+                        inputMode="numeric"
+                        className="text-right font-mono"
                         aria-label={`Quantity, line ${index + 1}`}
                         aria-invalid={!!err?.quantity || undefined}
                         {...register(`items.${index}.quantity`, { valueAsNumber: true })}

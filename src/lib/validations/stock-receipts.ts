@@ -41,28 +41,41 @@ export const stockReceiptRowSchema = z.object({
 export type StockReceiptRowInput = z.infer<typeof stockReceiptRowSchema>;
 
 /**
+ * Cost and type required (users with `manage_cost_prices`). Checked on the fields themselves so the errors show
+ * together with the other required fields on an empty save (an object-level refine is skipped while any field is
+ * invalid — Phase 7b).
+ */
+const stockReceiptRowWithCostSchema = stockReceiptRowSchema.extend({
+  costPriceLkr: costFields.costPriceLkr.refine((v) => v !== null, "Enter the cost per unit"),
+  costPriceType: costFields.costPriceType.refine((v) => v !== "", "Choose wholesale or retail"),
+});
+
+/**
  * "Receive stock": one supplier + date for the delivery, one stock_receipts row (GRN) per product row.
  * Receipts are not linked to orders (decided 2026-12-05): stock is shared and drawn oldest-first at packing.
  */
-export const stockReceiptCreateSchema = z
-  .object({
-    supplierId: z.uuid("Select a supplier"),
-    receivedAt: receivedAtField,
-    notes: optionalText(1000),
-    rows: z.array(stockReceiptRowSchema).min(1, "Add at least one product").max(100, "At most 100 products at once"),
-  })
-  .superRefine((v, ctx) => {
-    const seen = new Set<string>();
-    v.rows.forEach((r, i) => {
-      if (!r.productId) return;
-      if (seen.has(r.productId)) {
-        ctx.addIssue({ code: "custom", path: ["rows", i, "productId"], message: "This product is already in the list" });
-      }
-      seen.add(r.productId);
-      const issue = costPairIssue(r);
-      if (issue) ctx.addIssue({ code: "custom", path: ["rows", i, issue.path], message: issue.message });
+const receiptCreateSchema = (row: typeof stockReceiptRowSchema) =>
+  z
+    .object({
+      supplierId: z.uuid("Select a supplier"),
+      receivedAt: receivedAtField,
+      notes: optionalText(1000),
+      rows: z.array(row).min(1, "Add at least one product").max(100, "At most 100 products at once"),
+    })
+    .superRefine((v, ctx) => {
+      const seen = new Set<string>();
+      v.rows.forEach((r, i) => {
+        if (!r.productId) return;
+        if (seen.has(r.productId)) {
+          ctx.addIssue({ code: "custom", path: ["rows", i, "productId"], message: "This product is already in the list" });
+        }
+        seen.add(r.productId);
+        const issue = costPairIssue(r);
+        if (issue) ctx.addIssue({ code: "custom", path: ["rows", i, issue.path], message: issue.message });
+      });
     });
-  });
+
+export const stockReceiptCreateSchema = receiptCreateSchema(stockReceiptRowSchema);
 export type StockReceiptCreateInput = z.infer<typeof stockReceiptCreateSchema>;
 
 /** Rows missing a cost or type, as issues — for users with `manage_cost_prices`, who must enter both. */
@@ -76,11 +89,7 @@ export function missingReceiptCosts(rows: CostPair[]): { index: number; path: "c
 }
 
 /** The Receive-stock form of a user with `manage_cost_prices`: cost and type required on every row. */
-export const stockReceiptCreateWithCostSchema = stockReceiptCreateSchema.superRefine((v, ctx) => {
-  for (const issue of missingReceiptCosts(v.rows)) {
-    ctx.addIssue({ code: "custom", path: ["rows", issue.index, issue.path], message: issue.message });
-  }
-});
+export const stockReceiptCreateWithCostSchema = receiptCreateSchema(stockReceiptRowWithCostSchema);
 
 /** Set or clear a receipt's cost (`manage_cost_prices`) — allowed at any time, even after stock was drawn. */
 export const stockReceiptCostSchema = z.object(costFields).superRefine((v, ctx) => {

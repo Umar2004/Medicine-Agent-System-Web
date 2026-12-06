@@ -107,7 +107,7 @@ export function BatchesSection({ order: o }: { order: OrderDetail }) {
   const assign = useMutation({
     mutationFn: () =>
       api.post<OrderDetail & { lowStock: LowStockWarning[] }>(`/api/orders/${o.id}/assign-batches`, {
-        allocations: lines.map((l) => ({ orderItemId: l.id, rows: toPayloadRows(rows[l.id] ?? [], stockOf(l.productId)) })),
+        allocations: lines.map((l) => ({ orderItemId: l.id, rows: toPayloadRows(rows[l.id] ?? [], stockOf(l.productId), analysis.receiptOf) })),
       }),
     onSuccess: () => {
       clearDraft(o.id);
@@ -138,6 +138,13 @@ export function BatchesSection({ order: o }: { order: OrderDetail }) {
     if (!isLast) setSelectedId(lines[index + 1].id);
     else if (allDone) save();
     else if (firstUnfinished) setSelectedId(firstUnfinished.id);
+  }
+
+  /** The oldest delivery of the product with stock left after every row on the page ("" = none). */
+  function oldestOpenDelivery(productId: string): string {
+    const pool = analysis.pools.get(productId);
+    const d = stockOf(productId)?.received.receipts.find((x) => x.remaining - (pool?.byReceipt.get(x.receiptId) ?? 0) > 0);
+    return d?.receiptId ?? "";
   }
 
   const setLineRows = (lineId: string, fn: (rs: DraftRow[]) => DraftRow[]) =>
@@ -204,9 +211,14 @@ export function BatchesSection({ order: o }: { order: OrderDetail }) {
             stock={stockOf(line.productId)}
             rows={rows[line.id] ?? []}
             analysis={analysis}
-            onRowChange={(key, patch) => setLineRows(line.id, (rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)))}
+            onRowChange={(key, patch) =>
+              // The first edit stores the delivery shown as pre-selected, so it no longer moves with other rows.
+              setLineRows(line.id, (rs) =>
+                rs.map((r) => (r.key === key ? { ...r, receiptId: r.receiptId || (analysis.receiptOf.get(key) ?? ""), ...patch } : r)),
+              )
+            }
             onAddRow={() => {
-              const row = newRow();
+              const row = newRow({ receiptId: oldestOpenDelivery(line.productId) });
               setLineRows(line.id, (rs) => [...rs, row]);
               return row.key;
             }}
@@ -329,7 +341,7 @@ function isDraftRow(v: unknown): v is DraftRow {
     typeof r.mfd === "string" &&
     typeof r.exp === "string" &&
     typeof r.quantity === "number" &&
-    typeof r.supplierId === "string" &&
+    typeof r.receiptId === "string" &&
     typeof r.topUp === "boolean"
   );
 }

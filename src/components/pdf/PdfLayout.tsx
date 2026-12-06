@@ -55,7 +55,8 @@ table.items thead { display: table-header-group; }
 .pl-ref { text-align: center; font-size: 12px; font-weight: 700; text-decoration: underline; margin: 0 0 10px; }
 .pl-summary { border-collapse: collapse; margin-top: 4px; page-break-inside: avoid; }
 .pl-summary td { padding: 2px 10px 2px 0; vertical-align: top; }
-.pl-summary td.label { white-space: nowrap; }
+.pl-summary td.label { white-space: nowrap; min-width: 150px; }
+.pl-summary td.colon { padding-right: 8px; }
 `;
 
 export function PdfDocument({ title, watermark, children }: { title: string; watermark?: string | null; children: ReactNode }) {

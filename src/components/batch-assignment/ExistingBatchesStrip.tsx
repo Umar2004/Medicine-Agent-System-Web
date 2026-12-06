@@ -3,10 +3,10 @@ import { Button } from "@/components/ui/button";
 import { monYY } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { KnownBatch, OrderItemDetail } from "@/types/entities";
-import { existingCandidates, isNearExpiryMonth, matchKind, type PackingStock, type ProductPool } from "./allocation";
+import { availableIn, existingCandidates, isNearExpiryMonth, matchKind, type PackingStock, type ProductPool } from "./allocation";
 
 /**
- * Batches of the product that already have stock (audit/09 §4.4): MFD/EXP matches first, then earliest expiry.
+ * Batches of the product with stock available (audit/09 §4.4; used up on this page → hidden): MFD/EXP matches first, then earliest expiry.
  * "Use" adds a row for the batch. Never shows cost or receipt data.
  */
 export function ExistingBatchesStrip({
@@ -23,14 +23,15 @@ export function ExistingBatchesStrip({
   disabled: boolean;
   onUse: (batch: KnownBatch, available: number) => void;
 }) {
-  const batches = existingCandidates(line, stock);
+  // Only batches with stock not already taken by rows on this page (Phase 7b).
+  const batches = existingCandidates(line, stock).filter((b) => availableIn(b, pool) > 0);
   if (batches.length === 0) return null;
   return (
     <div className="space-y-2">
       <h3 className="text-sm font-medium">Existing batches with stock</h3>
       <div className="flex flex-wrap gap-3">
         {batches.map((b) => {
-          const available = Math.max(0, b.stockQuantity - (pool?.byBatch.get(b.id) ?? 0));
+          const available = availableIn(b, pool);
           const match = matchKind(line, b);
           return (
             <div
@@ -47,7 +48,7 @@ export function ExistingBatchesStrip({
                   variant="outline"
                   size="sm"
                   className="h-7 text-primary"
-                  disabled={disabled || available === 0}
+                  disabled={disabled}
                   onClick={() => onUse(b, available)}
                 >
                   Use

@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
   batchIntakes,
   orderItems,
@@ -12,10 +12,11 @@ import {
 } from "@/db";
 import { errors } from "@/lib/api";
 import { currentMonthIndex, isExpired } from "@/lib/batches";
+import { formatDate } from "@/lib/format";
 import { centsToDecimal, lineTotalCents } from "@/lib/money";
 import { lockOrder, releaseBatches } from "@/lib/orders";
 import { recomputeBatchCosts } from "@/lib/stock-receipts";
-import { emptyToNull, monthIndex, type AssignBatchesInput, type BatchRowInput } from "@/lib/validations";
+import { monthIndex, type AssignBatchesInput, type BatchRowInput } from "@/lib/validations";
 
 type ReceivedRow = Extract<BatchRowInput, { source: "received" }>;
 type OrderLine = typeof orderItems.$inferSelect;
@@ -192,8 +193,8 @@ export async function applyBatchAssignment(
 
 /**
  * Turns every "received" row into batch stock (audit/08 §6.5, Phase 5 plan steps 1–2):
- * - locks the products' open receipts FOR UPDATE; rows with a chosen supplier are served first (from that
- *   supplier's deliveries only), then the others — each oldest delivery first;
+ * - locks the chosen deliveries (`receiptId`, Phase 7b) FOR UPDATE; each row draws only from its own delivery and
+ *   a delivery without enough left is a 409;
  * - finds or creates the batch (product + batch number, case-insensitive). Existing batch: must not be deleted,
  *   inactive or expired, and MFD/EXP must match the stored values (a zero-stock batch is simply topped up);
  * - lowers the receipts' quantity_remaining, raises the batch stock, sets the batch supplier if empty, and writes
@@ -224,56 +225,41 @@ async function intakeReceivedStock(
     .where(inArray(products.id, productIds));
   const productName = new Map(names.map((p) => [p.id, p.brandName]));
 
-  // Open receipts, locked, oldest first per product.
+  // The chosen deliveries, locked. Each received row draws from its own delivery only (Phase 7b).
+  const receiptIds = [...new Set(jobs.map((j) => j.row.receiptId))].sort();
   const receipts = await tx
     .select({
       id: stockReceipts.id,
       receiptNumber: stockReceipts.receiptNumber,
       productId: stockReceipts.productId,
       supplierId: stockReceipts.supplierId,
+      receivedAt: stockReceipts.receivedAt,
       remaining: stockReceipts.quantityRemaining,
+      isDeleted: stockReceipts.isDeleted,
     })
     .from(stockReceipts)
-    .where(
-      and(inArray(stockReceipts.productId, productIds), eq(stockReceipts.isDeleted, false), gt(stockReceipts.quantityRemaining, 0)),
-    )
-    .orderBy(asc(stockReceipts.productId), asc(stockReceipts.receivedAt), asc(stockReceipts.id))
+    .where(inArray(stockReceipts.id, receiptIds))
+    .orderBy(asc(stockReceipts.id))
     .for("update");
+  const receiptById = new Map(receipts.map((r) => [r.id, r]));
 
-  // Enough stock? Per product, and per product × chosen supplier.
-  const needProduct = new Map<string, number>();
-  const needSupplier = new Map<string, number>();
+  // Enough stock in each delivery?
+  const needReceipt = new Map<string, number>();
   for (const j of jobs) {
-    needProduct.set(j.productId, (needProduct.get(j.productId) ?? 0) + j.row.quantity);
-    const s = emptyToNull(j.row.supplierId ?? "");
-    if (s) needSupplier.set(`${j.productId}|${s}`, (needSupplier.get(`${j.productId}|${s}`) ?? 0) + j.row.quantity);
+    const r = receiptById.get(j.row.receiptId);
+    const name = productName.get(j.productId) ?? "this product";
+    if (!r || r.isDeleted) throw errors.conflict(`A delivery chosen for ${name} no longer exists. Stock changed — please review.`);
+    if (r.productId !== j.productId) throw errors.badRequest(`A delivery chosen for ${name} is for a different product`);
+    needReceipt.set(r.id, (needReceipt.get(r.id) ?? 0) + j.row.quantity);
   }
-  for (const [productId, needed] of needProduct) {
-    const have = receipts.filter((r) => r.productId === productId).reduce((s, r) => s + r.remaining, 0);
-    if (have < needed) {
+  for (const [receiptId, needed] of needReceipt) {
+    const r = receiptById.get(receiptId)!;
+    if (r.remaining < needed) {
+      const [supplier] = await tx.select({ name: suppliers.name }).from(suppliers).where(eq(suppliers.id, r.supplierId));
       throw errors.conflict(
-        `Not enough received stock for ${productName.get(productId) ?? "a product"}: needs ${needed.toLocaleString("en-US")}, ` +
-          `${have.toLocaleString("en-US")} received and not yet batched. Receive the delivery first, or stock changed — please review.`,
+        `Not enough stock of ${productName.get(r.productId) ?? "a product"} in the delivery of ${formatDate(r.receivedAt)} from ${supplier?.name ?? "that supplier"}: ` +
+          `needs ${needed.toLocaleString("en-US")}, only ${r.remaining.toLocaleString("en-US")} left. Stock changed — please review.`,
       );
-    }
-  }
-  if (needSupplier.size) {
-    const supplierNames = await tx
-      .select({ id: suppliers.id, name: suppliers.name })
-      .from(suppliers)
-      .where(inArray(suppliers.id, [...new Set([...needSupplier.keys()].map((k) => k.split("|")[1]))]));
-    const supplierName = new Map(supplierNames.map((s) => [s.id, s.name]));
-    for (const [key, needed] of needSupplier) {
-      const [productId, supplierId] = key.split("|");
-      const have = receipts
-        .filter((r) => r.productId === productId && r.supplierId === supplierId)
-        .reduce((s, r) => s + r.remaining, 0);
-      if (have < needed) {
-        throw errors.conflict(
-          `Not enough received stock of ${productName.get(productId) ?? "a product"} from ${supplierName.get(supplierId) ?? "that supplier"}: ` +
-            `needs ${needed.toLocaleString("en-US")}, only ${have.toLocaleString("en-US")} left.`,
-        );
-      }
     }
   }
 
@@ -308,10 +294,8 @@ async function intakeReceivedStock(
   }
 
   const thisMonth = currentMonthIndex();
-  // Rows with a chosen supplier first, then the rest; each in line/row order.
-  const ordered = [...jobs.filter((j) => j.row.supplierId), ...jobs.filter((j) => !j.row.supplierId)];
   const draws: IntakeDraw[] = [];
-  for (const job of ordered) {
+  for (const job of jobs) {
     const { row, productId } = job;
     const name = productName.get(productId) ?? "this product";
     const key = keyOf(productId, row.batchNumber);
@@ -337,19 +321,10 @@ async function intakeReceivedStock(
     }
     rowBatch.set(job.key, batch.id);
 
-    // Draw from the receipts, oldest first (only the chosen supplier's when one is set).
-    const supplierId = emptyToNull(row.supplierId ?? "");
-    let left = row.quantity;
-    for (const r of receipts) {
-      if (left <= 0) break;
-      if (r.productId !== productId || r.remaining <= 0 || (supplierId && r.supplierId !== supplierId)) continue;
-      const take = Math.min(left, r.remaining);
-      r.remaining -= take;
-      left -= take;
-      draws.push({ rowKey: job.key, batchId: batch.id, receiptId: r.id, receiptNumber: r.receiptNumber, supplierId: r.supplierId, quantity: take });
-    }
-    // Guarded by the totals check above; kept as a safety net.
-    if (left > 0) throw errors.conflict(`Not enough received stock for ${name}. Stock changed — please review.`);
+    // Draw from the row's delivery (checked above).
+    const r = receiptById.get(row.receiptId)!;
+    r.remaining -= row.quantity;
+    draws.push({ rowKey: job.key, batchId: batch.id, receiptId: r.id, receiptNumber: r.receiptNumber, supplierId: r.supplierId, quantity: row.quantity });
   }
 
   // Apply: receipts down, batches up (+ MFD/EXP if missing, first supplier if none), intakes.
@@ -371,7 +346,7 @@ async function intakeReceivedStock(
   for (const [batchId, list] of perBatch) {
     const state = states.get(batchId)!;
     const quantity = list.reduce((s, d) => s + d.quantity, 0);
-    const job = ordered.find((j) => rowBatch.get(j.key) === batchId)!;
+    const job = jobs.find((j) => rowBatch.get(j.key) === batchId)!;
     await tx
       .update(productBatches)
       .set({

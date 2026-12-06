@@ -6,17 +6,26 @@ import { MonthYearInput } from "@/components/forms/MonthYearInput";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { monYY } from "@/lib/format";
+import { formatDate, monYY } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { rowDates, type Analysis, type DraftRow, type PackingStock, type ProductPool } from "./allocation";
+import {
+  availableIn,
+  blockedReason,
+  deliveryLeft,
+  rowDates,
+  type Analysis,
+  type DraftRow,
+  type PackingStock,
+  type ProductPool,
+} from "./allocation";
 
-const OLDEST = "__oldest__";
 /** Keys a whole-number quantity field must never accept. */
 const BLOCKED_KEYS = new Set([".", ",", "-", "+", "e", "E"]);
 
 /**
  * The batch rows of one PI line (audit/09 §4.3): Batch no. (suggests the product's known batches) · MFD · EXP
- * (locked when the batch is already recorded) · Qty · Source · Supplier · delete. Scanner-friendly: Enter moves to
+ * (locked when the batch is already recorded) · Qty · Source · Delivery · delete. A received row draws from one
+ * delivery (oldest with stock left pre-selected, Phase 7b); to take more than it has, add a row on the next one. Scanner-friendly: Enter moves to
  * the next field, Enter on the last field adds a row.
  */
 export function BatchRowsTable({
@@ -62,30 +71,22 @@ export function BatchRowsTable({
     } else addRow();
   }
 
-  /** Supplier's open received quantity minus what the other rows of the draft take from it. */
-  function supplierLeft(supplierId: string, row: DraftRow): number {
-    const s = stock.received.suppliers.find((x) => x.supplierId === supplierId);
-    const others = (pool?.bySupplier.get(supplierId) ?? 0) - (row.supplierId === supplierId ? row.quantity : 0);
-    return Math.max(0, (s?.remaining ?? 0) - others);
-  }
-
-  const receivedLeftFor = (row: DraftRow, ownsReceived: boolean) =>
-    Math.max(0, stock.received.total - ((pool?.receivedUsed ?? 0) - (ownsReceived ? row.quantity : 0)));
+  // Suggestions: usable batches that still have stock not taken by rows on this page. A zero-stock number typed
+  // by hand still works (top-up from received stock).
+  const suggestions = stock.known.filter((b) => !blockedReason(b) && availableIn(b, pool) > 0);
 
   return (
     <div className="space-y-2">
       <datalist id={listId}>
-        {stock.known
-          .filter((b) => !b.isDeleted)
-          .map((b) => (
-            <option key={b.id} value={b.batchNumber}>
-              {`${monYY(b.mfd)} – ${monYY(b.exp)} · stock ${b.stockQuantity.toLocaleString()}${b.isActive ? "" : " · inactive"}`}
-            </option>
-          ))}
+        {suggestions.map((b) => (
+          <option key={b.id} value={b.batchNumber}>
+            {`${monYY(b.mfd)} – ${monYY(b.exp)} · ${availableIn(b, pool).toLocaleString()} available`}
+          </option>
+        ))}
       </datalist>
 
       <div className="overflow-x-auto rounded-md border">
-        <table ref={tableRef} className="w-full min-w-[760px] text-sm" onKeyDown={onKeyDown}>
+        <table ref={tableRef} className="w-full min-w-[860px] text-sm" onKeyDown={onKeyDown}>
           <thead>
             <tr className="border-b bg-muted/40 text-left text-xs text-text-secondary">
               <th className="px-2 py-2 font-medium">Batch no.</th>
@@ -93,7 +94,7 @@ export function BatchRowsTable({
               <th className="w-28 px-2 py-2 font-medium">EXP</th>
               <th className="w-24 px-2 py-2 text-right font-medium">Qty</th>
               <th className="w-32 px-2 py-2 font-medium">Source</th>
-              <th className="w-52 px-2 py-2 font-medium">Supplier</th>
+              <th className="w-72 px-2 py-2 font-medium">Delivery</th>
               <th className="w-10 px-2 py-2" aria-label="Remove" />
             </tr>
           </thead>
@@ -107,6 +108,7 @@ export function BatchRowsTable({
               const canTopUp = !!known && r.kind !== "blocked" && known.stockQuantity > 0 && stock.received.total > 0;
               const isReceived = r.kind === "received" || r.kind === "blank";
               const qtyError = !!error && /^Only|quantity/.test(error);
+              const deliveryError = !!error && /delivery/.test(error);
               return (
                 <tr key={row.key} className="border-b align-top last:border-0">
                   <td className="px-2 py-2">
@@ -118,7 +120,7 @@ export function BatchRowsTable({
                       autoComplete="off"
                       placeholder="From the box label"
                       aria-label="Batch number"
-                      aria-invalid={(!!error && !qtyError) || undefined}
+                      aria-invalid={(!!error && !qtyError && !deliveryError) || undefined}
                       className="h-8 font-mono"
                       onChange={(e) => onChange(row.key, { batchNumber: e.target.value, topUp: false })}
                     />
@@ -186,21 +188,23 @@ export function BatchRowsTable({
                     )}
                   </td>
                   <td className="px-2 py-2">
-                    {isReceived && stock.received.suppliers.length > 0 ? (
+                    {isReceived && stock.received.receipts.length > 0 ? (
                       <Select
-                        value={row.supplierId || OLDEST}
-                        onValueChange={(v) => onChange(row.key, { supplierId: v === OLDEST ? "" : v })}
+                        value={analysis.receiptOf.get(row.key) ?? ""}
+                        onValueChange={(v) => onChange(row.key, { receiptId: v })}
                       >
-                        <SelectTrigger className="w-full text-xs" aria-label="Supplier">
-                          <SelectValue />
+                        <SelectTrigger
+                          className="w-full text-xs"
+                          aria-label="Delivery"
+                          aria-invalid={deliveryError || undefined}
+                        >
+                          <SelectValue placeholder="Select the delivery" />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value={OLDEST}>
-                            Oldest receipts first — {receivedLeftFor(row, isReceived).toLocaleString()} left
-                          </SelectItem>
-                          {stock.received.suppliers.map((s) => (
-                            <SelectItem key={s.supplierId} value={s.supplierId}>
-                              {s.supplierName} — {supplierLeft(s.supplierId, row).toLocaleString()} left
+                          {stock.received.receipts.map((d) => (
+                            <SelectItem key={d.receiptId} value={d.receiptId}>
+                              {formatDate(d.receivedAt)} · {d.supplierName} ·{" "}
+                              {deliveryLeft(d, pool, row, analysis.receiptOf).toLocaleString()} left
                             </SelectItem>
                           ))}
                         </SelectContent>

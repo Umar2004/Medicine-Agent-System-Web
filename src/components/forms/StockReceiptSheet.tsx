@@ -292,16 +292,16 @@ export function StockReceiptSheet({
           </div>
 
           <div className="overflow-x-auto rounded-md border">
-            <table className={withCost ? "w-full min-w-[1040px] text-sm" : "w-full min-w-[760px] text-sm"}>
+            <table className={withCost ? "w-full min-w-[880px] text-sm" : "w-full min-w-[620px] text-sm"}>
               <thead className="bg-muted text-xs text-text-secondary">
                 <tr>
                   <th className="px-2 py-1.5 text-left font-medium">Product *</th>
-                  <th className="w-56 px-2 py-1.5 text-left font-medium">Needed</th>
-                  <th className="w-32 px-2 py-1.5 text-left font-medium">Quantity *</th>
-                  <th className="w-20 px-2 py-1.5 text-left font-medium">Unit</th>
+                  <th className="w-36 px-2 py-1.5 text-left font-medium">Needed</th>
+                  <th className="w-28 px-2 py-1.5 text-left font-medium">Quantity *</th>
+                  <th className="w-16 px-2 py-1.5 text-left font-medium">Unit</th>
                   {withCost && (
                     <>
-                      <th className="w-36 px-2 py-1.5 text-left font-medium text-warning-text" title="Internal — not printed">
+                      <th className="w-32 px-2 py-1.5 text-left font-medium text-warning-text" title="Internal — not printed">
                         Cost / unit (LKR) *
                       </th>
                       <th className="w-44 px-2 py-1.5 text-left font-medium text-warning-text">Wholesale / Retail *</th>

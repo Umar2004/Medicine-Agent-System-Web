@@ -584,10 +584,19 @@ export interface KnownBatch {
   supplierName: string | null;
 }
 
-/** Unbatched (received) stock of a product per supplier, oldest delivery first. */
+/** One delivery of a product that still has unbatched stock (Phase 7b). */
+export interface OpenDelivery {
+  receiptId: string;
+  receivedAt: string;
+  supplierId: string;
+  supplierName: string;
+  remaining: number;
+}
+
+/** Unbatched (received) stock of a product per delivery, oldest first. */
 export interface ReceivedStock {
   total: number;
-  suppliers: { supplierId: string; supplierName: string; remaining: number }[];
+  receipts: OpenDelivery[];
 }
 
 export interface ValidBatches {

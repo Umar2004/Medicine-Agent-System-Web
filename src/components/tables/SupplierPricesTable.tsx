@@ -82,16 +82,16 @@ function PriceDetail({
         ) : (
           <div className="space-y-4">
             {types.map((type) => (
-              <div key={type ?? "none"} className="overflow-hidden rounded-lg border">
+              <div key={type ?? "none"} className="overflow-x-auto rounded-lg border">
                 <div className="bg-muted px-3 py-1.5 text-xs font-medium text-text-secondary">{typeLabel(type)}</div>
-                <table className="w-full text-[13px]">
+                <table className="w-full min-w-[420px] text-[13px]">
                   <tbody>
                     {rows
                       .filter((r) => r.priceType === type)
                       .map((r) => (
                         <tr key={r.supplierId} className={cn("border-t", r.isBest && "bg-primary-light/40")}>
-                          <td className="px-3 py-2">
-                            <div className="flex items-center gap-1.5 font-medium">
+                          <td className="px-3 py-2 break-words">
+                            <div className="flex flex-wrap items-center gap-x-1.5 font-medium">
                               {r.supplierName}
                               {r.isBest && (
                                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
@@ -130,9 +130,9 @@ function PriceDetail({
         ) : history.isLoading ? (
           <Skeleton className="h-32 w-full" />
         ) : (
-          <div className="overflow-hidden rounded-lg border">
-            <table className="w-full text-[13px]">
-              <thead className="bg-muted text-xs text-text-secondary">
+          <div className="max-h-[60dvh] overflow-auto rounded-lg border">
+            <table className="w-full min-w-[640px] text-[13px]">
+              <thead className="sticky top-0 bg-muted text-xs text-text-secondary">
                 <tr>
                   <th className="px-3 py-1.5 text-left font-medium">Date</th>
                   <th className="px-3 py-1.5 text-left font-medium">Supplier</th>
@@ -146,7 +146,7 @@ function PriceDetail({
                 {(history.data?.data ?? []).map((h) => (
                   <tr key={h.id} className="border-t align-top">
                     <td className="px-3 py-1.5 font-mono text-xs whitespace-nowrap">{formatDateTime(h.recordedAt)}</td>
-                    <td className="px-3 py-1.5">
+                    <td className="max-w-56 px-3 py-1.5 break-words">
                       {h.supplierName}
                       {h.supplierDeleted && <span className="ml-1 text-xs text-text-muted">(deleted)</span>}
                       {h.notes && <div className="text-xs text-text-muted">{h.notes}</div>}
@@ -263,7 +263,8 @@ export function SupplierPricesTable() {
       )}
 
       <Sheet open={!!selected} onOpenChange={(open) => !open && setSelected(null)}>
-        <SheetContent className="w-full gap-0 sm:max-w-xl">
+        {/* data-[side=right] variant: the base class's sm:max-w-sm would win over a plain sm:max-w-*. */}
+        <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl data-[side=right]:xl:max-w-4xl">
           {selected && (
             <>
               <SheetHeader className="border-b">

@@ -38,8 +38,7 @@ const assignQuantity = z.number().int().min(1, "Quantity must be at least 1").ma
  * One batch row of an order line (Phase 5, CLAUDE.md §7.8):
  * - `existing`: take `quantity` from an existing batch's stock;
  * - `received`: turn `quantity` of received (unbatched) stock into batch `batchNumber` — a new batch, or a top-up of
- *   an existing one with the same number (MFD/EXP must match). `supplierId` limits it to that supplier's deliveries;
- *   otherwise the oldest deliveries are used first.
+ *   an existing one with the same number (MFD/EXP must match), drawn from delivery `receiptId` only (Phase 7b).
  */
 export const batchRowSchema = z.discriminatedUnion("source", [
   z.object({ source: z.literal("existing"), batchId: z.uuid(), quantity: assignQuantity }),
@@ -50,7 +49,7 @@ export const batchRowSchema = z.discriminatedUnion("source", [
       mfd: z.string().trim().regex(MONTH_YEAR_RE, "MFD must be MM/YYYY"),
       exp: z.string().trim().regex(MONTH_YEAR_RE, "EXP must be MM/YYYY"),
       quantity: assignQuantity,
-      supplierId: optionalUuid("Select a valid supplier"),
+      receiptId: z.uuid("Select the delivery"),
     })
     .refine((r) => monthIndex(r.exp) > monthIndex(r.mfd), { message: "EXP must be after MFD", path: ["exp"] }),
 ]);

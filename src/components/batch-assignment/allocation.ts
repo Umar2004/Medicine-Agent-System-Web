@@ -1,6 +1,6 @@
 import { NEAR_EXPIRY_MONTHS } from "@/lib/constants";
 import { MONTH_YEAR_RE, monthIndex, type BatchRowInput } from "@/lib/validations";
-import type { KnownBatch, OrderItemDetail, ReceivedStock } from "@/types/entities";
+import type { KnownBatch, OpenDelivery, OrderItemDetail, ReceivedStock } from "@/types/entities";
 
 /**
  * Page-local model of the packing / batch assignment page (Phase 5, audit/09 §4). Each PI line gets rows of
@@ -17,8 +17,11 @@ export interface DraftRow {
   exp: string;
   /** 0 = not entered yet. */
   quantity: number;
-  /** Received rows: "" = oldest receipts first, else only this supplier's receipts. */
-  supplierId: string;
+  /**
+   * Received rows: the delivery (stock receipt) drawn from (Phase 7b). "" = not chosen yet → the oldest delivery
+   * with stock left is used and shown as selected (`Analysis.receiptOf`); the first edit of the row stores it.
+   */
+  receiptId: string;
   /** Existing batch that still has stock: take received stock into it instead of its own stock. */
   topUp: boolean;
 }
@@ -64,7 +67,7 @@ export function newRow(init: Partial<Omit<DraftRow, "key">> = {}): DraftRow {
     mfd: "",
     exp: "",
     quantity: 0,
-    supplierId: "",
+    receiptId: "",
     topUp: false,
     ...init,
   };
@@ -142,7 +145,8 @@ export interface ProductPool {
   batchUsed: number;
   receivedUsed: number;
   byBatch: Map<string, number>;
-  bySupplier: Map<string, number>;
+  /** receiptId → what the draft's received rows take from that delivery. */
+  byReceipt: Map<string, number>;
 }
 
 export interface Analysis {
@@ -152,6 +156,8 @@ export interface Analysis {
   statuses: Record<string, LineStatus>;
   pools: Map<string, ProductPool>;
   resolved: Map<string, ResolvedRow>;
+  /** Row key → the delivery a received (or blank) row draws from: its own choice, else the default. */
+  receiptOf: Map<string, string>;
 }
 
 const usableStock = (stock: PackingStock) =>
@@ -175,7 +181,7 @@ export function analyze(lines: OrderItemDetail[], rows: DraftRows, stockOf: (pro
         batchUsed: 0,
         receivedUsed: 0,
         byBatch: new Map(),
-        bySupplier: new Map(),
+        byReceipt: new Map(),
       };
       pools.set(line.productId, pool);
     }
@@ -187,8 +193,27 @@ export function analyze(lines: OrderItemDetail[], rows: DraftRows, stockOf: (pro
         pool.byBatch.set(r.batch.id, (pool.byBatch.get(r.batch.id) ?? 0) + row.quantity);
       } else if (r.kind === "received") {
         pool.receivedUsed += row.quantity;
-        if (row.supplierId) pool.bySupplier.set(row.supplierId, (pool.bySupplier.get(row.supplierId) ?? 0) + row.quantity);
+        if (row.receiptId) pool.byReceipt.set(row.receiptId, (pool.byReceipt.get(row.receiptId) ?? 0) + row.quantity);
       }
+    }
+  }
+
+  // 1b. Rows without a chosen delivery: the oldest one with stock left after every other row, in page order.
+  const receiptOf = new Map<string, string>();
+  for (const line of lines) {
+    const stock = stockOf(line.productId);
+    const pool = pools.get(line.productId)!;
+    for (const row of rows[line.id] ?? []) {
+      const kind = resolved.get(row.key)!.kind;
+      if (kind !== "received" && kind !== "blank") continue;
+      if (row.receiptId) {
+        receiptOf.set(row.key, row.receiptId);
+        continue;
+      }
+      const d = stock?.received.receipts.find((x) => x.remaining - (pool.byReceipt.get(x.receiptId) ?? 0) > 0);
+      if (!d) continue;
+      receiptOf.set(row.key, d.receiptId);
+      if (kind === "received") pool.byReceipt.set(d.receiptId, (pool.byReceipt.get(d.receiptId) ?? 0) + row.quantity);
     }
   }
 
@@ -225,16 +250,14 @@ export function analyze(lines: OrderItemDetail[], rows: DraftRows, stockOf: (pro
       else if (monthIndex(exp) <= monthIndex(mfd)) err("EXP must be after MFD");
       else if (monthIndex(exp) < thisMonth) err("This batch is expired");
       if (errors.has(row.key)) continue;
-      if (row.supplierId) {
-        const s = stock?.received.suppliers.find((x) => x.supplierId === row.supplierId);
-        const left = (s?.remaining ?? 0) - ((pool.bySupplier.get(row.supplierId) ?? 0) - row.quantity);
-        if (row.quantity > left) {
-          err(`Only ${Math.max(0, left).toLocaleString()} left from ${s?.supplierName ?? "this supplier"}`);
-          continue;
-        }
+      const receiptId = receiptOf.get(row.key);
+      const d = stock?.received.receipts.find((x) => x.receiptId === receiptId);
+      if (!d) {
+        err(stock?.received.receipts.length ? "Select the delivery this stock comes from" : "No received stock for this product");
+        continue;
       }
-      const left = pool.receivedTotal - (pool.receivedUsed - row.quantity);
-      if (row.quantity > left) err(`Only ${Math.max(0, left).toLocaleString()} received stock left`);
+      const left = d.remaining - ((pool.byReceipt.get(d.receiptId) ?? 0) - row.quantity);
+      if (row.quantity > left) err(`Only ${Math.max(0, left).toLocaleString()} left in this delivery — add another row for the rest`);
       else if (isNearExpiryMonth(exp)) warnings.set(row.key, "Expires within " + NEAR_EXPIRY_MONTHS + " months");
     }
   }
@@ -249,7 +272,7 @@ export function analyze(lines: OrderItemDetail[], rows: DraftRows, stockOf: (pro
     const valid = !!stockOf(line.productId) && lineRows.every((r) => !errors.has(r.key));
     statuses[line.id] = got === 0 ? "pending" : got === line.quantity && valid ? "done" : "partial";
   }
-  return { errors, warnings, assigned, statuses, pools, resolved };
+  return { errors, warnings, assigned, statuses, pools, resolved, receiptOf };
 }
 
 /**
@@ -277,6 +300,15 @@ export function autoFillLine(rows: DraftRows, line: OrderItemDetail, stock: Pack
 }
 
 /** Usable batches with stock: MFD/EXP matches first, then earliest expiry (FEFO). */
+/** What a delivery still has for a row: its remaining minus what every other row takes from it. */
+export function deliveryLeft(d: OpenDelivery, pool: ProductPool | undefined, row: DraftRow, receiptOf: Map<string, string>): number {
+  const own = receiptOf.get(row.key) === d.receiptId ? row.quantity : 0;
+  return Math.max(0, d.remaining - ((pool?.byReceipt.get(d.receiptId) ?? 0) - own));
+}
+
+/** Batch stock not yet taken by rows on this page. */
+export const availableIn = (b: KnownBatch, pool: ProductPool | undefined) => Math.max(0, b.stockQuantity - (pool?.byBatch.get(b.id) ?? 0));
+
 export function existingCandidates(line: OrderItemDetail, stock: PackingStock): KnownBatch[] {
   const rank = (b: KnownBatch) => ({ full: 0, mfd: 1, exp: 1, none: 2 })[matchKind(line, b) ?? "none"];
   return stock.known
@@ -285,7 +317,7 @@ export function existingCandidates(line: OrderItemDetail, stock: PackingStock): 
 }
 
 /** The API payload rows of one line (blank rows dropped). */
-export function toPayloadRows(lineRows: DraftRow[], stock: PackingStock | undefined): BatchRowInput[] {
+export function toPayloadRows(lineRows: DraftRow[], stock: PackingStock | undefined, receiptOf: Map<string, string>): BatchRowInput[] {
   return lineRows
     .filter((r) => !isBlankRow(r))
     .map((row): BatchRowInput => {
@@ -298,7 +330,7 @@ export function toPayloadRows(lineRows: DraftRow[], stock: PackingStock | undefi
         mfd,
         exp,
         quantity: row.quantity,
-        supplierId: row.supplierId,
+        receiptId: receiptOf.get(row.key) ?? row.receiptId,
       };
     });
 }

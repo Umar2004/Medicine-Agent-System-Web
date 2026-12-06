@@ -32,14 +32,14 @@ function cartons(item: PackingListData["items"][number]) {
  * reference centred, bold and underlined, the 3-column table, the summary block and the date bottom-left.
  */
 export function PackingList({ company, data }: { company: CompanyProfile; data: PackingListData }) {
+  // One line each, like the client's sample: label · ":" · bold value, in aligned columns.
   const summary: [string, string][] = [];
   const total = [data.totalCartons, data.containerInfo].filter(Boolean).join(" - ");
   if (total) summary.push(["Total Number of Cartons", total]);
-  const weights: [string, string][] = [];
-  if (data.grossWeightKg !== null) weights.push(["Gross Weight", `${num(data.grossWeightKg)} KG`]);
-  if (data.netWeightKg !== null) weights.push(["Net Weight", `${num(data.netWeightKg)} KG`]);
-  if (data.cbm !== null) weights.push(["CBM", `${num(data.cbm)}CBM`]);
-  if (data.marks) weights.push(["Marks", data.marks]);
+  if (data.grossWeightKg !== null) summary.push(["Gross Weight", `${num(data.grossWeightKg)} KG`]);
+  if (data.netWeightKg !== null) summary.push(["Net Weight", `${num(data.netWeightKg)} KG`]);
+  if (data.cbm !== null) summary.push(["CBM", `${num(data.cbm)}CBM`]);
+  if (data.marks) summary.push(["Marks", data.marks]);
 
   return (
     <PdfDocument title={`Packing list ${data.documentNumber}`}>
@@ -69,29 +69,18 @@ export function PackingList({ company, data }: { company: CompanyProfile; data: 
         </tbody>
       </table>
 
-      {(summary.length > 0 || weights.length > 0) && (
+      {summary.length > 0 && (
         <table className="pl-summary">
           <tbody>
             {summary.map(([k, v]) => (
               <tr key={k}>
-                <td className="label">{k} :</td>
-                <td colSpan={7}>
+                <td className="label">{k}</td>
+                <td className="colon">:</td>
+                <td>
                   <strong>{v}</strong>
                 </td>
               </tr>
             ))}
-            {weights.length > 0 && (
-              <tr>
-                {weights.flatMap(([k, v]) => [
-                  <td key={`${k}-l`} className="label">
-                    {k} :
-                  </td>,
-                  <td key={`${k}-v`}>
-                    <strong>{v}</strong>
-                  </td>,
-                ])}
-              </tr>
-            )}
           </tbody>
         </table>
       )}
