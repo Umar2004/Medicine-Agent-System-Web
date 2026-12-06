@@ -272,6 +272,7 @@ export const ACTION_TYPES = {
   BANK_DETAIL_DELETED: "BankDetailDeleted",
   REPORT_GENERATED: "ReportGenerated",
   REPORT_EXPORTED: "ReportExported",
+  SEED_RESET: "SeedReset", // scripts/reset-test-data.ts — test business data wiped and fresh masters seeded
 } as const;
 export type ActionType = (typeof ACTION_TYPES)[keyof typeof ACTION_TYPES];
 
