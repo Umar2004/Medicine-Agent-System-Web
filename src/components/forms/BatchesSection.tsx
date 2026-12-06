@@ -198,7 +198,7 @@ export function BatchesSection({ order: o }: { order: OrderDetail }) {
       </div>
 
       {line && (
-        <div className="grid gap-4 lg:h-[calc(100dvh-19rem)] lg:min-h-[560px] lg:grid-cols-[340px_minmax(0,1fr)]">
+        <div className="grid gap-4 lg:h-[calc(100dvh-19rem)] lg:min-h-[560px] lg:grid-cols-[280px_minmax(0,1fr)] 2xl:grid-cols-[340px_minmax(0,1fr)]">
           <ProductList
             lines={lines}
             statuses={analysis.statuses}

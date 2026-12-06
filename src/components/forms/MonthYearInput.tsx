@@ -1,6 +1,7 @@
 "use client";
 
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 
 /** "082028" → "08/2028" as the user types. */
 function formatMonthYear(raw: string): string {
@@ -14,12 +15,14 @@ export function MonthYearInput({
   onChange,
   onBlur,
   invalid,
+  className,
 }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
   onBlur?: () => void;
   invalid?: boolean;
+  className?: string;
 }) {
   return (
     <Input
@@ -27,7 +30,7 @@ export function MonthYearInput({
       inputMode="numeric"
       placeholder="MM/YYYY"
       maxLength={7}
-      className="font-mono"
+      className={cn("font-mono", className)}
       value={value}
       aria-invalid={invalid || undefined}
       onChange={(e) => onChange(formatMonthYear(e.target.value))}

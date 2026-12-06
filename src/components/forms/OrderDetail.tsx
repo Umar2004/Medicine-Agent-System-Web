@@ -13,6 +13,7 @@ import {
   Package,
   PenTool,
   Pencil,
+  Plus,
   Receipt,
   Send,
   Trash2,
@@ -20,8 +21,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { SectionSheet } from "@/components/forms/SectionSheet";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { PdfButtons } from "@/components/shared/PdfButtons";
 import { OrderStockCard } from "@/components/shared/OrderStockCard";
@@ -37,6 +39,7 @@ import { confirmAction, confirmDanger, confirmInfo, showError } from "@/lib/aler
 import { api, errorMessage } from "@/lib/api-client";
 import { cnfTotalLabel, SHIPPING_MODE, TOTAL_LABELS } from "@/lib/constants";
 import { formatDate, formatDateTime, formatUsd, monYY } from "@/lib/format";
+import type { DocumentSectionKind } from "@/lib/validations/sections";
 import type { OrderDetail as Order } from "@/types/entities";
 
 type Action = "send" | "confirm" | "undo-batches" | "cancel" | "finalize" | "complete";
@@ -44,11 +47,15 @@ type Action = "send" | "confirm" | "undo-batches" | "cancel" | "finalize" | "com
 /** Actions that only change the status (no stock, no new documents) — shown before the server answers. */
 const OPTIMISTIC_STATUS: Partial<Record<Action, Order["status"]>> = { send: "sent", confirm: "confirmed" };
 
+/** Statuses where bank / other details / e-signature can be added without a revision (Phase 7c). */
+const SECTION_EDIT_STATUSES: Order["status"][] = ["draft", "sent", "negotiating", "confirmed", "batch_assigned"];
+
 export function OrderDetail({ id }: { id: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { can } = usePermissions();
   const { companyId, isAllCompanies, switchCompany } = useCompany();
+  const [sectionSheet, setSectionSheet] = useState<DocumentSectionKind | null>(null);
 
   const query = useQuery({
     queryKey: ["orders", "detail", id],
@@ -390,6 +397,23 @@ export function OrderDetail({ id }: { id: string }) {
   const showExp = hasBatches || o.showExp;
   // Sections a CI will have to complete. Once invoiced, the CI shows everything anyway.
   const beforeInvoice = ["draft", "sent", "negotiating", "confirmed", "batch_assigned"].includes(s);
+  // Phase 7c: bank / other details / e-signature can be filled in here without "Revise".
+  const canSections = canAct && SECTION_EDIT_STATUSES.includes(s) && can("manage_proforma_invoices");
+  const hasBank = o.showBankDetails && !!o.bank;
+  const hasOther = o.showOtherDetails && !!(o.paymentTerms || o.marks || o.notes);
+  const sectionButton = (kind: DocumentSectionKind, filled: boolean, addLabel: string) =>
+    canSections ? (
+      <Button
+        type="button"
+        size="sm"
+        variant={filled ? "ghost" : "outline"}
+        className={filled ? "h-7 px-2 text-text-secondary" : undefined}
+        onClick={() => setSectionSheet(kind)}
+      >
+        {filled ? <Pencil /> : <Plus />}
+        {filled ? "Edit" : addLabel}
+      </Button>
+    ) : null;
 
   return (
     <div className="space-y-6">
@@ -595,7 +619,12 @@ export function OrderDetail({ id }: { id: string }) {
             <Field label="Shipping" value={SHIPPING_MODE} />
           </dl>
         </SectionCard>
-        <SectionCard title="Bank details" on={o.showBankDetails} enforceNote={beforeInvoice}>
+        <SectionCard
+          title="Bank details"
+          on={o.showBankDetails}
+          enforceNote={beforeInvoice}
+          action={sectionButton("bank", hasBank, "Add bank details")}
+        >
           {o.bank ? (
             <div className="space-y-0.5 text-sm">
               <div className="font-medium">{o.bank.bankName}</div>
@@ -607,7 +636,12 @@ export function OrderDetail({ id }: { id: string }) {
             <span className="text-sm text-text-secondary">No bank account selected.</span>
           )}
         </SectionCard>
-        <SectionCard title="Notes & other details" on={o.showOtherDetails} enforceNote={beforeInvoice}>
+        <SectionCard
+          title="Notes & other details"
+          on={o.showOtherDetails}
+          enforceNote={beforeInvoice}
+          action={sectionButton("other", hasOther, "Add notes & other details")}
+        >
           <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
             <Field label="Payment terms" value={o.paymentTerms} />
             <Field label="Marks" value={o.marks} />
@@ -616,28 +650,54 @@ export function OrderDetail({ id }: { id: string }) {
         </SectionCard>
       </div>
 
+      {(canSections || o.signatureId) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3 text-sm">
+          <span className="flex items-center gap-2">
+            <PenTool className="size-4 text-primary" />
+            <span className="font-medium">E-signature</span>
+            <span className="text-text-secondary">
+              {o.signatureId
+                ? `${o.signature?.label ?? "Selected"} — will be printed on the invoice.`
+                : "None yet — it can also be picked on the invoice."}
+            </span>
+          </span>
+          {sectionButton("signature", !!o.signatureId, "Add e-signature")}
+        </div>
+      )}
+
       <PartySection order={o} />
+
+      {canSections && (
+        <SectionSheet<Order>
+          kind={sectionSheet}
+          open={sectionSheet !== null}
+          onOpenChange={(open) => !open && setSectionSheet(null)}
+          endpoint={`/api/orders/${o.id}/sections`}
+          detailKey={detailKey}
+          listKey="orders"
+          current={o}
+          documentName="proforma invoice"
+        />
+      )}
 
       <RevisionHistory documentType="proforma_invoice" documentId={o.id} />
     </div>
   );
 }
 
-/** Read-only display of optional party & signature fields pre-filled on this PI. */
+/** Read-only display of optional party fields pre-filled on this PI (the e-signature has its own row). */
 function PartySection({ order: o }: { order: Order }) {
   const hasConsignee = o.consigneeName || o.consigneeAddress || o.consigneeCountry || o.consigneePhone || o.consigneeEmail;
   const hasNotify = o.notifyName || o.notifyAddress || o.notifyCountry || o.notifyPhone || o.notifyContactPerson;
   const hasOrdering = o.orderingName || o.orderingAddress || o.orderingCountry || o.orderingPhone;
-  const hasSignature = !!o.signatureId;
-
-  if (!hasConsignee && !hasNotify && !hasOrdering && !hasSignature) return null;
+  if (!hasConsignee && !hasNotify && !hasOrdering) return null;
 
   return (
     <Card className="border-dashed">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
           <PenTool className="size-4 text-primary" />
-          Parties &amp; signature
+          Parties
           <span className="text-xs font-normal text-text-muted">(pre-filled for the invoice)</span>
         </CardTitle>
       </CardHeader>
@@ -679,15 +739,6 @@ function PartySection({ order: o }: { order: Order }) {
             </div>
           )}
         </div>
-        {hasSignature && (
-          <div className="mt-4 border-t pt-3">
-            <span className="text-xs font-semibold uppercase tracking-wider text-text-secondary">E-signature</span>
-            <p className="mt-1 text-sm text-text-secondary">
-              <span className="font-medium text-foreground">{o.signature?.label ?? "Selected"}</span> — will be printed on the
-              invoice.
-            </p>
-          </div>
-        )}
       </CardContent>
     </Card>
   );
@@ -706,18 +757,22 @@ function SectionCard({
   title,
   on,
   enforceNote,
+  action,
   children,
 }: {
   title: string;
   on: boolean;
   /** Explain that a section left off here is enforced on the invoice. */
   enforceNote: boolean;
+  /** "Add …" / "Edit" button (Phase 7c), when the user may fill it in without revising. */
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <Card className={on ? undefined : "border-dashed bg-background shadow-none"}>
-      <CardHeader>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
         <CardTitle className="text-base">{title}</CardTitle>
+        {on && action}
       </CardHeader>
       <CardContent>
         {on ? (
@@ -731,6 +786,7 @@ function SectionCard({
                 Required on the invoice.
               </p>
             )}
+            {action && <div className="pt-1">{action}</div>}
           </div>
         )}
       </CardContent>

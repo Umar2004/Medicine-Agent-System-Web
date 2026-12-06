@@ -101,6 +101,9 @@ export const api = {
   async put<T>(path: string, body?: unknown): Promise<T> {
     return (await parse<{ data: T }>(await request(path, jsonInit("PUT", body)))).data;
   },
+  async patch<T>(path: string, body?: unknown): Promise<T> {
+    return (await parse<{ data: T }>(await request(path, jsonInit("PATCH", body)))).data;
+  },
   /** multipart/form-data POST (browser sets the boundary). */
   async upload<T>(path: string, body: FormData): Promise<T> {
     return (await parse<{ data: T }>(await request(path, { method: "POST", body }))).data;

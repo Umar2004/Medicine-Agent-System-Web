@@ -25,8 +25,8 @@ const BLOCKED_KEYS = new Set([".", ",", "-", "+", "e", "E"]);
 /**
  * The batch rows of one PI line (audit/09 §4.3): Batch no. (suggests the product's known batches) · MFD · EXP
  * (locked when the batch is already recorded) · Qty · Source · Delivery · delete. A received row draws from one
- * delivery (oldest with stock left pre-selected, Phase 7b); to take more than it has, add a row on the next one. Scanner-friendly: Enter moves to
- * the next field, Enter on the last field adds a row.
+ * delivery (oldest with stock left pre-selected, Phase 7b); to take more than it has, add a row on the next one.
+ * Fixed column widths (Phase 7c). Scanner-friendly: Enter moves to the next field, Enter on the last field adds a row.
  */
 export function BatchRowsTable({
   productId,
@@ -86,16 +86,18 @@ export function BatchRowsTable({
       </datalist>
 
       <div className="overflow-x-auto rounded-md border">
-        <table ref={tableRef} className="w-full min-w-[860px] text-sm" onKeyDown={onKeyDown}>
+        {/* Fixed layout (Phase 7c): a 20-character batch no. fits, MFD/EXP/Qty/Source are compact and the Delivery
+            column takes the rest (truncated, full text on hover) — no horizontal scroll at 1366 px. */}
+        <table ref={tableRef} className="w-full min-w-[620px] table-fixed text-sm" onKeyDown={onKeyDown}>
           <thead>
             <tr className="border-b bg-muted/40 text-left text-xs text-text-secondary">
-              <th className="px-2 py-2 font-medium">Batch no.</th>
-              <th className="w-28 px-2 py-2 font-medium">MFD</th>
-              <th className="w-28 px-2 py-2 font-medium">EXP</th>
-              <th className="w-24 px-2 py-2 text-right font-medium">Qty</th>
-              <th className="w-32 px-2 py-2 font-medium">Source</th>
-              <th className="w-72 px-2 py-2 font-medium">Delivery</th>
-              <th className="w-10 px-2 py-2" aria-label="Remove" />
+              <th className="w-48 px-1.5 py-2 font-medium">Batch no.</th>
+              <th className="w-[84px] px-1.5 py-2 font-medium">MFD</th>
+              <th className="w-[84px] px-1.5 py-2 font-medium">EXP</th>
+              <th className="w-20 px-1.5 py-2 text-right font-medium">Qty</th>
+              <th className="w-[108px] px-1.5 py-2 font-medium">Source</th>
+              <th className="px-1.5 py-2 font-medium">Delivery</th>
+              <th className="w-9 px-0.5 py-2" aria-label="Remove" />
             </tr>
           </thead>
           <tbody>
@@ -109,9 +111,12 @@ export function BatchRowsTable({
               const isReceived = r.kind === "received" || r.kind === "blank";
               const qtyError = !!error && /^Only|quantity/.test(error);
               const deliveryError = !!error && /delivery/.test(error);
+              const deliveryLabel = (d: PackingStock["received"]["receipts"][number]) =>
+                `${formatDate(d.receivedAt)} · ${d.supplierName} · ${deliveryLeft(d, pool, row, analysis.receiptOf).toLocaleString()} left`;
+              const chosenDelivery = stock.received.receipts.find((d) => d.receiptId === analysis.receiptOf.get(row.key));
               return (
                 <tr key={row.key} className="border-b align-top last:border-0">
-                  <td className="px-2 py-2">
+                  <td className="px-1.5 py-2">
                     <Input
                       id={`batch-no-${row.key}`}
                       list={listId}
@@ -121,7 +126,8 @@ export function BatchRowsTable({
                       placeholder="From the box label"
                       aria-label="Batch number"
                       aria-invalid={(!!error && !qtyError && !deliveryError) || undefined}
-                      className="h-8 font-mono"
+                      className="h-8 px-2 font-mono text-[13px]"
+                      title={row.batchNumber || undefined}
                       onChange={(e) => onChange(row.key, { batchNumber: e.target.value, topUp: false })}
                     />
                     {(error || warning) && (
@@ -140,21 +146,31 @@ export function BatchRowsTable({
                       </p>
                     )}
                   </td>
-                  <td className="px-2 py-2">
+                  <td className="px-1.5 py-2">
                     {dates.mfdLocked ? (
                       <LockedMonth value={dates.mfd} label="MFD" />
                     ) : (
-                      <MonthYearInput id={`mfd-${row.key}`} value={dates.mfd} onChange={(v) => onChange(row.key, { mfd: v })} />
+                      <MonthYearInput
+                        id={`mfd-${row.key}`}
+                        className="h-8 px-2 text-[13px]"
+                        value={dates.mfd}
+                        onChange={(v) => onChange(row.key, { mfd: v })}
+                      />
                     )}
                   </td>
-                  <td className="px-2 py-2">
+                  <td className="px-1.5 py-2">
                     {dates.expLocked ? (
                       <LockedMonth value={dates.exp} label="EXP" />
                     ) : (
-                      <MonthYearInput id={`exp-${row.key}`} value={dates.exp} onChange={(v) => onChange(row.key, { exp: v })} />
+                      <MonthYearInput
+                        id={`exp-${row.key}`}
+                        className="h-8 px-2 text-[13px]"
+                        value={dates.exp}
+                        onChange={(v) => onChange(row.key, { exp: v })}
+                      />
                     )}
                   </td>
-                  <td className="px-2 py-2">
+                  <td className="px-1.5 py-2">
                     <Input
                       type="number"
                       inputMode="numeric"
@@ -164,7 +180,7 @@ export function BatchRowsTable({
                       placeholder="0"
                       aria-label="Quantity"
                       aria-invalid={qtyError || undefined}
-                      className="h-8 text-right font-mono"
+                      className="h-8 px-2 text-right font-mono text-[13px]"
                       onKeyDown={(e) => BLOCKED_KEYS.has(e.key) && e.preventDefault()}
                       onChange={(e) => {
                         const n = Number(e.target.value);
@@ -172,50 +188,50 @@ export function BatchRowsTable({
                       }}
                     />
                   </td>
-                  <td className="px-2 py-2">
+                  <td className="px-1.5 py-2">
                     {canTopUp ? (
                       <Select value={row.topUp ? "received" : "existing"} onValueChange={(v) => onChange(row.key, { topUp: v === "received" })}>
-                        <SelectTrigger className="w-full text-xs" aria-label="Source">
+                        <SelectTrigger className="w-full px-2 text-xs" aria-label="Source">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="existing">Batch stock</SelectItem>
-                          <SelectItem value="received">Received stock</SelectItem>
+                          <SelectItem value="received">Received</SelectItem>
                         </SelectContent>
                       </Select>
                     ) : (
                       <SourceTag resolved={r.kind} isNew={r.kind === "received" && !known} />
                     )}
                   </td>
-                  <td className="px-2 py-2">
+                  <td className="min-w-0 px-1.5 py-2">
                     {isReceived && stock.received.receipts.length > 0 ? (
                       <Select
                         value={analysis.receiptOf.get(row.key) ?? ""}
                         onValueChange={(v) => onChange(row.key, { receiptId: v })}
                       >
                         <SelectTrigger
-                          className="w-full text-xs"
+                          className="w-full min-w-0 px-2 text-xs *:data-[slot=select-value]:block *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate"
                           aria-label="Delivery"
                           aria-invalid={deliveryError || undefined}
+                          title={chosenDelivery ? deliveryLabel(chosenDelivery) : undefined}
                         >
                           <SelectValue placeholder="Select the delivery" />
                         </SelectTrigger>
                         <SelectContent>
                           {stock.received.receipts.map((d) => (
                             <SelectItem key={d.receiptId} value={d.receiptId}>
-                              {formatDate(d.receivedAt)} · {d.supplierName} ·{" "}
-                              {deliveryLeft(d, pool, row, analysis.receiptOf).toLocaleString()} left
+                              {deliveryLabel(d)}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
                     ) : (
-                      <span className="block pt-1.5 text-xs text-text-secondary">
+                      <span className="block truncate pt-1.5 text-xs text-text-secondary">
                         {r.kind === "existing" ? (r.batch.supplierName ?? "—") : isReceived ? "No received stock" : "—"}
                       </span>
                     )}
                   </td>
-                  <td className="px-1 py-2">
+                  <td className="px-0.5 py-2">
                     <Button
                       type="button"
                       variant="ghost"

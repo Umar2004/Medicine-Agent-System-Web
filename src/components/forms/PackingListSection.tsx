@@ -7,12 +7,12 @@ import { useEffect, useMemo } from "react";
 import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { FormField } from "@/components/forms/FormField";
+import { ItemDescriptionCombobox, type ItemOption } from "@/components/forms/ItemDescriptionCombobox";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { PdfButtons } from "@/components/shared/PdfButtons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { confirmDanger, showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
@@ -22,12 +22,7 @@ import { packingListSchema, type PackingListInput } from "@/lib/validations/pack
 import type { OrderDetail, PackingListDetail } from "@/types/entities";
 
 const optionalNumber = { setValueAs: (v: unknown) => (v === "" || v === null || v === undefined ? null : Number(v)) };
-const OTHER = "__other";
-
-interface ProductOption {
-  productId: string;
-  label: string;
-}
+type ProductOption = ItemOption;
 
 type Line = PackingListInput["items"][number];
 
@@ -82,13 +77,12 @@ const cartonCount = (l: Pick<Line, "cartonStart" | "cartonEnd">) =>
 
 /**
  * Section 1 of the Packing page (Phase 7): the order's packing list in the layout of the client's sample — carton
- * ranges, item picked from the order's products (or "Other item"), packing details, then the typed summary. Saving
+ * ranges, item picked from the order's products or typed as free text (one combobox, Phase 7c), packing details, then the typed summary. Saving
  * never touches stock. Editable from `confirmed` until the order is completed (`editable` decided by the page).
  */
 export function PackingListSection({ order, editable }: { order: OrderDetail; editable: boolean }) {
   const queryClient = useQueryClient();
   const options = useMemo(() => productOptions(order), [order]);
-  const labelOf = useMemo(() => new Map(options.map((o) => [o.productId, o.label])), [options]);
   const listId = order.packingList?.id ?? null;
   const detailKey = ["packing-lists", "detail", listId];
 
@@ -188,7 +182,7 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
           <CardHeader>
             <CardTitle className="text-base">Cartons</CardTitle>
             <p className="text-xs text-text-muted">
-              Pick the item from this order, or “Other item” for free text. The same product can be on several lines.
+              Pick a product of this order, or type any other item as free text. The same product can be on several lines.
             </p>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -230,44 +224,26 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
                           />
                           {err?.cartonEnd && <p className="mt-1 text-xs text-destructive">{err.cartonEnd.message}</p>}
                         </td>
-                        <td className="space-y-1.5 py-1.5 pr-2">
+                        <td className="py-1.5 pr-2">
                           <Controller
                             control={control}
-                            name={`items.${index}.productId`}
+                            name={`items.${index}.description`}
                             render={({ field: f }) => (
-                              <Select
-                                value={f.value ?? OTHER}
-                                onValueChange={(v) => {
-                                  const productId = v === OTHER ? null : v;
-                                  f.onChange(productId);
-                                  // Picking a product fills the printed text (still editable).
-                                  if (productId) {
-                                    setValue(`items.${index}.description`, labelOf.get(productId) ?? "", { shouldDirty: true, shouldValidate: true });
-                                  }
-                                }}
+                              <ItemDescriptionCombobox
+                                value={f.value ?? ""}
+                                productId={line?.productId ?? null}
+                                options={options}
                                 disabled={!editable}
-                              >
-                                <SelectTrigger className="w-full" aria-label={`Item, line ${index + 1}`}>
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {options.map((o) => (
-                                    <SelectItem key={o.productId} value={o.productId}>
-                                      {o.label}
-                                    </SelectItem>
-                                  ))}
-                                  <SelectItem value={OTHER}>Other item (free text)</SelectItem>
-                                </SelectContent>
-                              </Select>
+                                invalid={!!err?.description}
+                                ariaLabel={`Description of item, line ${index + 1}`}
+                                onChange={(next) => {
+                                  f.onChange(next.description);
+                                  setValue(`items.${index}.productId`, next.productId, { shouldDirty: true });
+                                }}
+                              />
                             )}
                           />
-                          <Input
-                            aria-label={`Description, line ${index + 1}`}
-                            placeholder="Printed description"
-                            aria-invalid={!!err?.description || undefined}
-                            {...register(`items.${index}.description`)}
-                          />
-                          {err?.description && <p className="text-xs text-destructive">{err.description.message}</p>}
+                          {err?.description && <p className="mt-1 text-xs text-destructive">{err.description.message}</p>}
                         </td>
                         <td className="py-1.5 pr-2">
                           <Input

@@ -9,14 +9,16 @@ import {
   CircleAlert,
   FileOutput,
   Pencil,
+  Plus,
   Send,
   Trash2,
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { SectionSheet } from "@/components/forms/SectionSheet";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { PdfButtons } from "@/components/shared/PdfButtons";
 import { PipelineProgress } from "@/components/shared/PipelineProgress";
@@ -31,6 +33,7 @@ import { confirmAction, confirmDanger, promptReason, showError } from "@/lib/ale
 import { api, errorMessage } from "@/lib/api-client";
 import { cnfTotalLabel, SHIPPING_MODE, TOTAL_LABELS } from "@/lib/constants";
 import { formatDate, formatDateTime, formatUsd, monYY } from "@/lib/format";
+import type { DocumentSectionKind } from "@/lib/validations/sections";
 import type { OrderDetail, QuotationDetail as Quotation } from "@/types/entities";
 
 type Action = "send" | "accept" | "reject" | "convert";
@@ -40,6 +43,7 @@ export function QuotationDetail({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const { can } = usePermissions();
   const { companyId, isAllCompanies, switchCompany } = useCompany();
+  const [sectionSheet, setSectionSheet] = useState<DocumentSectionKind | null>(null);
 
   const query = useQuery({
     queryKey: ["quotations", "detail", id],
@@ -112,6 +116,24 @@ export function QuotationDetail({ id }: { id: string }) {
   const canAct = !isAllCompanies && companyId === q.companyId;
   const run = (name: Action, body?: unknown) => action.mutate({ name, body });
   const s = q.status;
+  // Phase 7c: bank / other details can be filled in here without "Revise" (any status before converted).
+  const canSections =
+    canAct && ["draft", "sent", "negotiating", "rejected", "accepted"].includes(s) && can("manage_quotations");
+  const hasBank = q.showBankDetails && !!q.bank;
+  const hasOther = q.showOtherDetails && !!(q.paymentTerms || q.marks || q.notes);
+  const sectionButton = (kind: DocumentSectionKind, filled: boolean, addLabel: string) =>
+    canSections ? (
+      <Button
+        type="button"
+        size="sm"
+        variant={filled ? "ghost" : "outline"}
+        className={filled ? "h-7 px-2 text-text-secondary" : undefined}
+        onClick={() => setSectionSheet(kind)}
+      >
+        {filled ? <Pencil /> : <Plus />}
+        {filled ? "Edit" : addLabel}
+      </Button>
+    ) : null;
 
   const buttons: ReactNode[] = [];
   if (canAct) {
@@ -425,7 +447,7 @@ export function QuotationDetail({ id }: { id: string }) {
             <Field label="Shipping" value={SHIPPING_MODE} />
           </dl>
         </SectionCard>
-        <SectionCard title="Bank details" on={q.showBankDetails}>
+        <SectionCard title="Bank details" on={q.showBankDetails} action={sectionButton("bank", hasBank, "Add bank details")}>
           {q.bank ? (
             <div className="space-y-0.5 text-sm">
               <div className="font-medium">{q.bank.bankName}</div>
@@ -437,7 +459,11 @@ export function QuotationDetail({ id }: { id: string }) {
             <span className="text-sm text-text-secondary">No bank account selected.</span>
           )}
         </SectionCard>
-        <SectionCard title="Notes & other details" on={q.showOtherDetails}>
+        <SectionCard
+          title="Notes & other details"
+          on={q.showOtherDetails}
+          action={sectionButton("other", hasOther, "Add notes & other details")}
+        >
           <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
             <Field label="Payment terms" value={q.paymentTerms} />
             <Field label="Marks" value={q.marks} />
@@ -446,18 +472,41 @@ export function QuotationDetail({ id }: { id: string }) {
         </SectionCard>
       </div>
 
+      {canSections && (
+        <SectionSheet<Quotation>
+          kind={sectionSheet}
+          open={sectionSheet !== null}
+          onOpenChange={(open) => !open && setSectionSheet(null)}
+          endpoint={`/api/quotations/${q.id}/sections`}
+          detailKey={["quotations", "detail", id]}
+          listKey="quotations"
+          current={q}
+          documentName="quotation"
+        />
+      )}
+
       <RevisionHistory documentType="quotation" documentId={q.id} />
     </div>
   );
 }
 
-function SectionCard({ title, on, children }: { title: string; on: boolean; children: ReactNode }) {
+function SectionCard({ title, on, action, children }: { title: string; on: boolean; action?: ReactNode; children: ReactNode }) {
   return (
     <Card className={on ? undefined : "border-dashed bg-background shadow-none"}>
-      <CardHeader>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
         <CardTitle className="text-base">{title}</CardTitle>
+        {on && action}
       </CardHeader>
-      <CardContent>{on ? children : <p className="text-sm text-text-muted italic">Not included on this quotation.</p>}</CardContent>
+      <CardContent>
+        {on ? (
+          children
+        ) : (
+          <div className="space-y-2">
+            <p className="text-sm text-text-muted italic">Not included on this quotation.</p>
+            {action}
+          </div>
+        )}
+      </CardContent>
     </Card>
   );
 }

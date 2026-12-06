@@ -853,9 +853,11 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 | Document | Action | Key |
 |---|---|---|
 | QT | create / edit / revise / mark sent / delete draft | `manage_quotations` |
+| QT | add bank details / notes & other details without revising (`PATCH …/sections`, any status before converted) | `manage_quotations` |
 | QT | accept / reject | `approve_quotations` |
 | QT → PI | convert | `manage_proforma_invoices` |
 | PI | create directly / edit / revise / mark sent / delete draft / cancel (before batches) | `manage_proforma_invoices` |
+| PI | add bank details / notes & other details / e-signature without revising (`PATCH …/sections`, draft → `batch_assigned`) | `manage_proforma_invoices` |
 | PI | confirm (customer agreed) | `approve_proforma_invoices` |
 | PI | packing: batches on the Packing page / undo batches / cancel when `batch_assigned` | `approve_orders` |
 | PI | packing list (from `confirmed` until the order is completed; also after the CI) | `manage_packing_lists` |
@@ -947,6 +949,11 @@ PROFORMA INVOICE (PI)       orders row, document_type = proforma_invoice — /or
   - Optional sections (freight / bank / other details) default ON
   - Confirm = the customer agreed to the terms (no stock movement; no cost needed since Phase 6)
   - Changes are made by editing directly: editing a sent PI creates a revision and moves it to negotiating; re-send it
+  - Exception (Phase 7c): bank details, notes & other details (payment terms required) and the e-signature can be
+    added or changed from the QT/PI page ("Add bank details" / "Add notes & other details" / "Add e-signature" →
+    `SectionSheet`, `PATCH /api/{quotations|orders}/[id]/sections`) without a revision or status change — lines,
+    prices and totals untouched; the section turns ON. PI: draft → batch_assigned; QT: any status before converted.
+    Audited PI_UPDATED / QuotationUpdated with old/new values + "sections updated (no revision)". Freight still needs Revise
   - Packing happens here (Phase 7, below): confirmed → batch_assigned ("Packed"), stock deducted
   - Undo batches: stock restored, back to confirmed (the packing list is kept)
   - Deleting a draft PI that came from a QT puts that QT back to accepted
@@ -964,8 +971,9 @@ COMMERCIAL INVOICE (CI)     same orders row, document_type = commercial_invoice 
 
 PACKING (Phase 7)           /orders/[id]/packing — between Confirm and Invoice (OrderPacking.tsx)
   1. Packing list (manage_packing_lists, PackingListSection) — one packing_lists row per ORDER. Lines: carton
-     from–to · item picked from the order's products (brand + unit; fills the editable description) or "Other
-     item" · packing details. Same product on several lines OK; reorder/remove. Typed summary: total cartons,
+     from–to · description of item = ONE combobox (`ItemDescriptionCombobox`, Phase 7c): pick an order product
+     (brand + unit → product_id + text) or type free text (product_id NULL; typing a product's exact name links it)
+     · packing details. Same product on several lines OK; reorder/remove. Typed summary: total cartons,
      container info, gross/net weight, CBM, marks, date ("Carton ranges add up to N" is only a hint). Warning
      (not a block) for order products on no line. No stock effect. Editable from confirmed until the order is
      completed or cancelled (also after the CI is issued — every edit audited PackingListUpdated).
@@ -1040,7 +1048,8 @@ receiptId }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one trans
 - On the Commercial Invoice PDF, MFD/EXP come from the **assigned batch**, not the PI
 - Section 2 of the Packing page `/orders/[id]/packing` (`BatchesSection` + `src/components/batch-assignment/`;
   the old `/orders/[id]/assign-batches` redirects there): product list (search, status
-  filters, done → partial → pending) beside the selected line's `BatchRowsTable` (batch no. suggests usable
+  filters, done → partial → pending) beside the selected line's `BatchRowsTable` (fixed column widths: 20-char batch no., compact MFD/EXP/Qty/Source, Delivery takes the rest,
+  truncated with a tooltip — no horizontal scroll at 1366 px; product list 280 px below 2xl; batch no. suggests usable
   batches with stock still available on the page — a zero-stock number typed by hand is a top-up; MFD/EXP locked when
   the batch is recorded; source Batch stock / Received (new or top-up); **Delivery** select "03 Dec 2026 · Supplier ·
   300 left", oldest first, a new row pre-selects the oldest delivery with stock left after the other rows (the first
@@ -1092,7 +1101,7 @@ receiptId }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one trans
   **issued** invoice in the company (none → only `notify_contact_person` = customer's contact person). On the draft,
   "Same as consignee" switches (UI-only, not stored) mirror the consignee into notify/ordering. Issuing needs a
   consignee name; with unsaved changes the button is "Save & issue" (save, then confirm issue)
-- Section enforcement: sections the PI had OFF (`show_freight`, `show_bank_details`, `show_other_details`) are recorded
+- Section enforcement: sections the PI had OFF (a section added on the PI page without revising is ON, so not enforced) (`show_freight`, `show_bank_details`, `show_other_details`) are recorded
   in `invoices.section_enforcement`; the CI can't be issued until they're filled (freight → C&F destination,
   bank → bank account, other details → payment terms)
 
@@ -1241,6 +1250,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET | `/api/quotations` | List (status, customer, date, search filters) |
 | POST | `/api/quotations` | Create → `draft`, number `QT-{code}-{seq}` |
 | GET/PUT/DELETE | `/api/quotations/[id]` | Detail / edit (after sending: new revision, → `negotiating`; rejected → new `draft` revision) / delete draft |
+| PATCH | `/api/quotations/[id]/sections` | Bank or other details (as for orders, no signature) without a revision or status change (`manage_quotations`; any status before converted) |
 | POST | `/api/quotations/[id]/send` | Mark as sent: `draft`/`negotiating` → `sent` |
 | POST | `/api/quotations/[id]/accept` | Customer accepted: `sent`/`negotiating` → `accepted` |
 | POST | `/api/quotations/[id]/reject` | Reject (`{ reason }`): `sent`/`negotiating` → `rejected` |
@@ -1255,6 +1265,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET | `/api/orders` | List PIs and CIs (documentType, status, customer, date, search filters) |
 | POST | `/api/orders` | Create a PI directly (no quotation) → `draft`, number `PI-{code}-{seq}` |
 | GET/PUT/DELETE | `/api/orders/[id]` | Detail / edit PI (after sending: new revision, → `negotiating`) / delete draft PI |
+| PATCH | `/api/orders/[id]/sections` | `{ section: "bank", bankDetailId }` \| `{ section: "other", paymentTerms, marks, notes }` \| `{ section: "signature", signatureId }` (own signature): fill in a section without a revision or status change; turns it ON (`manage_proforma_invoices`; draft → batch_assigned) |
 | POST | `/api/orders/[id]/send` | Mark PI as sent: `draft`/`negotiating` → `sent` |
 | POST | `/api/orders/[id]/confirm` | Customer confirmed: `sent`/`negotiating` → `confirmed` |
 | POST | `/api/orders/[id]/assign-batches` | `{ allocations: [{ orderItemId, rows }] }` (§7.8) — `confirmed` → `batch_assigned`, received stock turned into batches, stock deducted (lines may split across batches). On a `batch_assigned` PI it **edits**: releases the current assignment and applies the new one in one transaction (`applyBatchAssignment`) |
