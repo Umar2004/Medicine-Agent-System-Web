@@ -1327,10 +1327,10 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET | `/api/reports/inventory` | Inventory report |
 | GET | `/api/reports/expiry` | Expiry report |
 | GET | `/api/reports/receiving` | Stock receiving report (`supplierId`, `productId`, dates) |
-| GET | `/api/reports/orders` | Orders/sales report — `usdLkrRate` required (cost/profit) |
+| GET | `/api/reports/orders` | Orders/sales report — optional `usdLkrRate` adds the LKR cost/profit columns |
 | GET | `/api/reports/customers` | Customer report |
 | GET | `/api/reports/manufacturers` | Manufacturer report |
-| GET | `/api/reports/invoice-value` | Invoice value report — `usdLkrRate` required (cost/profit) |
+| GET | `/api/reports/invoice-value` | Invoice value report — optional `usdLkrRate` adds the LKR cost/profit columns |
 | GET | `/api/reports/invoice-profit/[id]?usdLkrRate=` | Per-line cost / revenue / profit of one invoice (report drill-down) |
 
 All take `format=json\|xlsx\|pdf`, `dateFrom`/`dateTo`, `refresh=1`, `scope=all` (admin); `view_reports`.
@@ -1398,16 +1398,17 @@ All take `format=json\|xlsx\|pdf`, `dateFrom`/`dateTo`, `refresh=1`, `scope=all`
 Manufacturers, Invoice Value. Features: 5-min cache, Excel/PDF export, owner cross-company view, time-series bucketing.
 
 **Cost & profit (Phase 8)** — the Reports page is the only place that shows invoice cost and profit:
-- **USD → LKR rate** typed in the toolbar; not stored; sent as `?usdLkrRate=`; part of the cache key; printed in the
-  subtitle ("Rate used: 1 USD = 299.50 LKR"), so in the Excel/PDF header. Orders and Invoice value refuse to run
-  without it (400 / the UI asks for it).
-- **Orders / Invoice value**: Goods (USD), Cost (LKR) = Σ `invoice_items.supplier_price_lkr × qty` (the batch cost
+- **USD → LKR rate** typed in the toolbar, **optional**; not stored; sent as `?usdLkrRate=`; part of the cache key;
+  printed in the subtitle ("Rate used: 1 USD = 299.50 LKR"), so in the Excel/PDF header. Without it Orders and Invoice
+  value show their USD columns (incl. Goods) only, with the note "Enter the USD → LKR rate to see cost and profit".
+- **Orders / Invoice value** (with a rate): Goods (USD), Cost (LKR) = Σ `invoice_items.supplier_price_lkr × qty` (the batch cost
   snapshot at invoice creation, §7.1), Revenue (LKR) = goods USD × rate, Profit, Margin %, Lines without cost (counted at
   zero cost and flagged "profit overstated"). Freight is left out of revenue (no recorded cost). Orders use their live
   CI (none → "—"); cancelled invoices are listed without cost and left out of the totals.
-- **Drill-down**: clicking an invoiced row opens `InvoiceProfitSheet` (`/api/reports/invoice-profit/[id]`), per line.
-- **Stock receiving**: one row per delivery (GRN, supplier, product, received / drawn / unbatched, For = legacy order
-  or General, Used for = PIs its batches were packed for, cost); same rows and date rule as the Stock Receiving page.
+- **Drill-down** (with a rate): clicking an invoiced row opens `InvoiceProfitSheet` (`/api/reports/invoice-profit/[id]`), per line.
+- **Stock receiving**: one row per delivery (GRN, supplier, product, received / drawn / unbatched, Used for = PIs its
+  batches were packed for, cost); same rows and date rule as the Stock Receiving page. No "for an order" column (old
+  order links stay in the delivery detail).
 - **Inventory**: stock = batch stock + unbatched; value at actual cost = batch stock × batch cost + unbatched × its
   delivery's cost; units without a cost are counted and left out of the value.
 

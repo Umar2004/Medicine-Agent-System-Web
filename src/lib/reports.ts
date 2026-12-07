@@ -11,13 +11,14 @@ import type { SessionUser } from "@/lib/jwt";
 // CLAUDE.md §11: 7 report types, 5-min cache, Excel/PDF export, owner cross-company view,
 // time-series bucketing. Inventory/expiry/receiving are warehouse-wide (shared); sales are per company.
 // Phase 8: cost & profit (orders, invoice value) from invoice_items.supplier_price_lkr — the batch cost snapshot at
-// invoice creation — converted at a USD → LKR rate typed in the toolbar (never stored). The Reports page is the only
+// invoice creation — converted at a USD → LKR rate typed in the toolbar (optional, never stored; without it the LKR /
+// profit columns are left out). The Reports page is the only
 // place that shows invoice cost and profit.
 
 export const REPORT_TYPES = ["inventory", "expiry", "receiving", "orders", "customers", "manufacturers", "invoice-value"] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 
-/** Reports with cost / revenue (LKR) / profit / margin columns: they need `usdLkrRate`. */
+/** Reports with cost / revenue (LKR) / profit / margin columns — shown only when `usdLkrRate` is given. */
 export const PROFIT_REPORTS: readonly ReportType[] = ["orders", "invoice-value"];
 
 export type ValueKind = "text" | "number" | "usd" | "lkr" | "date" | "percent";
@@ -326,8 +327,13 @@ export function profitOf(goodsUsd: number, costLkr: number, rate: number) {
   return { revenueLkr, profitLkr, margin: revenueLkr > 0 ? round2((profitLkr / revenueLkr) * 100) : null };
 }
 
-const PROFIT_COLUMNS: ReportResult["columns"] = [
+/** Goods (USD) always; the LKR / profit columns only with a rate. */
+const profitColumns = (rate: number | null): ReportResult["columns"] => [
   { key: "goodsUsd", header: "Goods (USD)", kind: "usd" },
+  ...(rate === null ? [] : LKR_COLUMNS),
+];
+
+const LKR_COLUMNS: ReportResult["columns"] = [
   { key: "costLkr", header: "Cost (LKR)", kind: "lkr" },
   { key: "revenueLkr", header: "Revenue (LKR)", kind: "lkr" },
   { key: "profitLkr", header: "Profit (LKR)", kind: "lkr" },
@@ -346,14 +352,16 @@ interface ProfitRow {
 
 const NO_PROFIT: ProfitRow = { goodsUsd: null, costLkr: null, revenueLkr: null, profitLkr: null, margin: null, uncostedLines: null };
 
-function profitRow(r: Row, rate: number): ProfitRow {
+function profitRow(r: Row, rate: number | null): ProfitRow {
   const goodsUsd = n(r.goods);
+  if (rate === null) return { ...NO_PROFIT, goodsUsd };
   const costLkr = n(r.cost);
   return { goodsUsd, costLkr, ...profitOf(goodsUsd, costLkr, rate), uncostedLines: n(r.uncosted) };
 }
 
 /** Summary cards over the rows that have an invoice. */
-function profitSummary(rows: ProfitRow[], rate: number): ReportResult["summary"] {
+function profitSummary(rows: ProfitRow[], rate: number | null): ReportResult["summary"] {
+  if (rate === null) return [];
   const costed = rows.filter((r) => r.goodsUsd !== null);
   const goods = costed.reduce((t, r) => t + (r.goodsUsd ?? 0), 0);
   const cost = costed.reduce((t, r) => t + (r.costLkr ?? 0), 0);
@@ -377,7 +385,7 @@ function profitSummary(rows: ProfitRow[], rate: number): ReportResult["summary"]
 async function ordersReport(
   p: ReportParams,
   scope: ReportScope,
-  rate: number,
+  rate: number | null,
 ): Promise<Omit<ReportResult, "type" | "generatedAt" | "subtitle">> {
   const where = sql`o.is_deleted = false and ${inScope(sql`o.company_id`, scope)} and ${inRange(sql`o.created_at`, p)}`;
   // Cost/profit come from the order's live commercial invoice; orders without one show "—".
@@ -438,7 +446,7 @@ async function ordersReport(
       { key: "lines", header: "Lines", kind: "number" },
       { key: "totalCnf", header: "C&F total (USD)", kind: "usd" },
       { key: "invoiceNumber", header: "Invoice", kind: "text" },
-      ...PROFIT_COLUMNS,
+      ...profitColumns(rate),
     ],
     rows: rows.map((r, i) => ({
       invoiceId: s(r.invoice_id),
@@ -577,7 +585,7 @@ async function manufacturersReport(p: ReportParams, scope: ReportScope): Promise
 async function invoiceValue(
   p: ReportParams,
   scope: ReportScope,
-  rate: number,
+  rate: number | null,
 ): Promise<Omit<ReportResult, "type" | "generatedAt" | "subtitle">> {
   const where = sql`v.is_deleted = false and ${inScope(sql`v.company_id`, scope)} and ${inRange(sql`v.created_at`, p)}`;
   const rows = await rowsOf(sql`
@@ -628,7 +636,7 @@ async function invoiceValue(
       { key: "orderNumber", header: "Order", kind: "text" },
       { key: "status", header: "Status", kind: "text" },
       { key: "amount", header: "Amount (USD)", kind: "usd" },
-      ...PROFIT_COLUMNS,
+      ...profitColumns(rate),
     ],
     rows: rows.map((r, i) => ({
       invoiceId: s(r.id),
@@ -654,15 +662,12 @@ async function receivingReport(p: ReportParams, scope: ReportScope): Promise<Omi
   const rows = await rowsOf(sql`
     select r.receipt_number, r.received_at, s.name as supplier, pr.product_number, pr.brand_name, pr.unit,
            r.quantity_received, r.quantity_remaining, r.cost_price_lkr::float8 as cost, r.cost_price_type,
-           case when ${inCompanies(sql`lo.company_id`, scope.visibleCompanyIds)} then lo.order_number end as for_order,
-           (r.order_id is not null) as has_order,
            (select string_agg(distinct uo.order_number, ', ') from app.batch_intakes bi
               join app.orders uo on uo.id = bi.order_id
               where bi.receipt_id = r.id and ${inCompanies(sql`uo.company_id`, scope.visibleCompanyIds)}) as used_for
     from app.stock_receipts r
     join app.products pr on pr.id = r.product_id
     join app.suppliers s on s.id = r.supplier_id
-    left join app.orders lo on lo.id = r.order_id
     where ${where}
     order by r.received_at desc, r.receipt_number desc`);
   const bucket = bucketFor(p);
@@ -686,8 +691,6 @@ async function receivingReport(p: ReportParams, scope: ReportScope): Promise<Omi
       received,
       drawn: received - unbatched,
       unbatched,
-      // Receipts are not linked to orders (Phase 4 revision): only legacy rows name one.
-      receivedFor: r.has_order ? (r.for_order ? `Order ${String(r.for_order)}` : "Order (other company)") : "General",
       usedFor: s(r.used_for),
       costPerUnit: cost,
       costType: s(r.cost_price_type),
@@ -702,7 +705,6 @@ async function receivingReport(p: ReportParams, scope: ReportScope): Promise<Omi
       { label: "Units received", value: mapped.reduce((t, r) => t + r.received, 0), kind: "number" },
       { label: "Drawn into batches", value: mapped.reduce((t, r) => t + r.drawn, 0), kind: "number" },
       { label: "Unbatched balance", value: mapped.reduce((t, r) => t + r.unbatched, 0), kind: "number" },
-      { label: "Received for an order / general", value: `${mapped.filter((r) => r.receivedFor !== "General").length} / ${mapped.filter((r) => r.receivedFor === "General").length}`, kind: "text" },
       { label: "Cost of deliveries", value: round2(mapped.reduce((t, r) => t + (r.costTotal ?? 0), 0)), kind: "lkr" },
       { label: "Deliveries without cost", value: costMissing, kind: "number" },
     ],
@@ -721,7 +723,6 @@ async function receivingReport(p: ReportParams, scope: ReportScope): Promise<Omi
       { key: "received", header: "Received", kind: "number" },
       { key: "drawn", header: "Drawn", kind: "number" },
       { key: "unbatched", header: "Unbatched", kind: "number" },
-      { key: "receivedFor", header: "For", kind: "text" },
       { key: "usedFor", header: "Used for", kind: "text" },
       { key: "costPerUnit", header: "Cost / unit (LKR)", kind: "lkr" },
       { key: "costType", header: "Price type", kind: "text" },
@@ -838,10 +839,7 @@ export async function runReport(
 ): Promise<{ result: ReportResult; cached: boolean }> {
   const rate = params.usdLkrRate;
   const profit = PROFIT_REPORTS.includes(type);
-  if (profit && rate === null) {
-    throw errors.badRequest("Enter the USD → LKR rate to run this report (it is needed for the profit columns)");
-  }
-  // Key only on what each report actually uses, so equivalent requests share a cache entry. The rate is part of the
+  // Key only on what each report actually uses, so equivalent requests share a cache entry. The rate (optional) is part of the
   // key, so changing it recomputes the profit columns.
   const shared = type === "inventory" || type === "expiry" || type === "receiving";
   const key = JSON.stringify([
@@ -863,12 +861,12 @@ export async function runReport(
         : type === "receiving"
           ? await receivingReport(params, scope)
           : type === "orders"
-          ? await ordersReport(params, scope, rate!)
+          ? await ordersReport(params, scope, rate)
           : type === "customers"
             ? await customersReport(params, scope)
             : type === "manufacturers"
               ? await manufacturersReport(params, scope)
-              : await invoiceValue(params, scope, rate!);
+              : await invoiceValue(params, scope, rate);
 
   const period = `${params.dateFrom} to ${params.dateTo}`;
   const subtitle =
@@ -878,7 +876,7 @@ export async function runReport(
         ? `Shared warehouse — expired or expiring within ${params.months} months`
         : type === "receiving"
           ? `Shared warehouse — deliveries ${period}${params.supplierId || params.productId ? " (filtered)" : ""}`
-          : `${scope.label} · ${period}${type === "manufacturers" ? " (stock is warehouse-wide)" : ""}${profit ? ` · ${rateLabel(rate!)}` : ""}`;
+          : `${scope.label} · ${period}${type === "manufacturers" ? " (stock is warehouse-wide)" : ""}${profit && rate !== null ? ` · ${rateLabel(rate)}` : ""}`;
 
   const result: ReportResult = { ...body, type, subtitle, generatedAt: new Date().toISOString() };
   cache.set(key, { at: Date.now(), result });

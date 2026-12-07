@@ -86,12 +86,13 @@ export function ReportsView() {
   const [drillInvoice, setDrillInvoice] = useState<string | null>(null);
 
   const meta = TYPES.find((t) => t.id === type)!;
-  const rateMissing = meta.profit && !validRate(rate);
+  // Optional: without a valid rate the report shows its USD columns only (no LKR / profit columns).
+  const hasRate = meta.profit && validRate(rate);
   const scopeParams: Record<string, string> = isAdmin && allMine && !meta.shared ? { scope: "all" } : {};
   const params = {
     ...(meta.dated ? { dateFrom, dateTo } : {}),
     ...(type === "expiry" ? { months } : {}),
-    ...(meta.profit ? { usdLkrRate: rate } : {}),
+    ...(hasRate ? { usdLkrRate: rate } : {}),
     ...(type === "receiving" ? { supplierId, productId } : {}),
     ...scopeParams,
   };
@@ -99,7 +100,7 @@ export function ReportsView() {
   const query = useQuery({
     queryKey: ["reports", type, companyId, params],
     queryFn: () => api.get<ReportResult>(`/api/reports/${type}`, params),
-    enabled: can("view_reports") && !rateMissing,
+    enabled: can("view_reports"),
     placeholderData: keepPreviousData,
   });
 
@@ -147,9 +148,9 @@ export function ReportsView() {
     );
   }
 
-  // A previous report kept on screen while the rate is missing would show stale profit — hide it.
-  const r = rateMissing || query.data?.type !== type ? undefined : query.data;
-  const canDrill = !!r && meta.profit;
+  // Don't keep another report type on screen while this one loads.
+  const r = query.data?.type !== type ? undefined : query.data;
+  const canDrill = !!r && hasRate;
 
   return (
     <div className="space-y-6">
@@ -250,7 +251,7 @@ export function ReportsView() {
         {meta.profit && (
           <div className="space-y-1">
             <Label htmlFor="r-rate" className="text-xs text-text-secondary">
-              USD → LKR rate <span className="text-destructive">*</span>
+              USD → LKR rate
             </Label>
             <Input
               id="r-rate"
@@ -278,7 +279,7 @@ export function ReportsView() {
           variant="ghost"
           size="sm"
           className="h-9"
-          disabled={query.isFetching || rateMissing}
+          disabled={query.isFetching}
           onClick={async () => {
             const data = await api.get<ReportResult>(`/api/reports/${type}`, { ...params, refresh: 1 });
             queryClient.setQueryData(["reports", type, companyId, params], data);
@@ -294,12 +295,13 @@ export function ReportsView() {
         )}
       </div>
 
-      {rateMissing ? (
-        <div className="rounded-lg border bg-card p-8 text-center text-sm text-text-secondary">
-          Enter the <span className="font-medium text-foreground">USD → LKR rate</span> above to run this report. It is
-          used for revenue, profit and margin in LKR, printed on the export, and not saved.
-        </div>
-      ) : query.isError ? (
+      {meta.profit && !hasRate && (
+        <p className="rounded-md border border-info/30 bg-info/10 px-3 py-2 text-sm text-info-text">
+          Enter the USD → LKR rate to see cost and profit.
+        </p>
+      )}
+
+      {query.isError ? (
         <ErrorState error={query.error} />
       ) : !r ? (
         <Skeleton className="h-96 w-full" />
