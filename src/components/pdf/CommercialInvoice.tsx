@@ -1,4 +1,3 @@
-/* eslint-disable @next/next/no-img-element -- print template rendered to static HTML for headless Chrome, not a Next.js page */
 import {
   BankDetails,
   Box,
@@ -7,7 +6,9 @@ import {
   Lines,
   money,
   PdfDocument,
+  SignatureBlock,
   type BankBlock,
+  type PdfSignature,
 } from "@/components/pdf/PdfLayout";
 import { QTY_LABEL } from "@/components/pdf/ProformaInvoice";
 import type { CompanyProfile } from "@/lib/company-profile";
@@ -50,7 +51,7 @@ export interface CommercialInvoiceData {
   amountInWords: string | null;
   showGenericName: boolean;
   bank: BankBlock | null;
-  signature: { label: string; dataUri: string | null } | null;
+  signature: PdfSignature | null;
   /** Overrides the status watermark (the pre-invoice preview prints "PREVIEW"). */
   watermark?: string;
 }
@@ -194,15 +195,7 @@ export function CommercialInvoice({
 
       <div className="footer-row">
         <div className="muted">Date: {docDate(data.createdAt)}</div>
-        <div className="signature">
-          {data.signature?.dataUri && (
-            <img src={data.signature.dataUri} alt="" />
-          )}
-          <div className="sig-line">
-            {data.signature ? data.signature.label : "Authorised signature"} —
-            For {company.name}
-          </div>
-        </div>
+        <SignatureBlock signature={data.signature} text={`For ${company.name}`} fallbackLabel="Authorised signature" />
       </div>
     </PdfDocument>
   );

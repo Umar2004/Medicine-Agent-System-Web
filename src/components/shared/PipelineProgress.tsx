@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { BadgeCheck, Check, FileOutput, FileText, Info, Package, Receipt, type LucideIcon } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { usePermissions } from "@/hooks/use-permissions";
 import { api } from "@/lib/api-client";
 import { ROLE_LABELS, ROLES, type PermissionKey, type Role } from "@/lib/constants";
@@ -40,8 +41,19 @@ export function PipelineProgress({
   /** The viewer is working in the deal's company (writes are possible at all). */
   canAct: boolean;
 }) {
+  const router = useRouter();
   const { can } = usePermissions();
   const view = describePipeline(deal);
+  /** Scroll to and focus the button for the next step; open its page when this one doesn't show it. */
+  const goToAction = (anchor: string, href: string | undefined) => {
+    const el = document.getElementById(anchor);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.focus({ preventScroll: true });
+    } else if (href) {
+      router.push(href);
+    }
+  };
   const holders = useQuery({
     queryKey: ["permissions", "holders"],
     queryFn: () => api.get<Partial<Record<PermissionKey, Role[]>>>("/api/permissions/holders"),
@@ -125,9 +137,20 @@ export function PipelineProgress({
                     <span className="px-1 py-0.5">{body}</span>
                   )}
                   {isCurrent && subtitle && (
-                    <span className={cn("mt-1 px-1 text-center text-[11px] leading-tight", mine ? "font-medium text-primary" : "text-text-secondary")}>
-                      {subtitle}
-                    </span>
+                    mine && next?.anchor ? (
+                      // Phase 7d: "Next: Mark as paid & complete" goes to the button doing it.
+                      <button
+                        type="button"
+                        onClick={() => goToAction(next.anchor!, next.href)}
+                        className="mt-1 rounded px-1 text-center text-[11px] leading-tight font-medium text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                      >
+                        {subtitle}
+                      </button>
+                    ) : (
+                      <span className={cn("mt-1 px-1 text-center text-[11px] leading-tight", mine ? "font-medium text-primary" : "text-text-secondary")}>
+                        {subtitle}
+                      </span>
+                    )
                   )}
                 </div>
                 {i < view.steps.length - 1 && (

@@ -64,3 +64,14 @@ export function DocumentTypeBadge({ type, full }: { type: OrderDocumentType; ful
     </Badge>
   );
 }
+
+/** Phase 7d: invoice issued, order not completed yet — waiting for "Mark as paid & complete". */
+export const AWAITING_PAYMENT_LABEL = "Issued — awaiting payment";
+
+export function AwaitingPaymentBadge() {
+  return (
+    <Badge variant="outline" className="border-warning/40 bg-warning/10 text-warning-text" title={AWAITING_PAYMENT_LABEL}>
+      Awaiting payment
+    </Badge>
+  );
+}

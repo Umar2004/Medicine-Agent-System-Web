@@ -50,6 +50,14 @@ const itemStats = new QueryBuilder()
   .groupBy(orderItems.orderId)
   .as("order_item_stats");
 
+/**
+ * Phase 7d: "Issued — awaiting payment" — the order is invoiced and its CI is issued (the next step is
+ * "Mark as paid & complete"). Used as a list column and as the `awaitingPayment=1` filter.
+ * Written with qualified names on purpose: Drizzle leaves columns unqualified in a single-table select, and inside
+ * the subquery an unqualified "id" / "status" would resolve to the invoice's.
+ */
+export const orderAwaitingPaymentSql = sql<boolean>`("app"."orders"."status" = 'invoiced' and exists (select 1 from "app"."invoices" pay_inv where pay_inv."order_id" = "app"."orders"."id" and pay_inv."status" = 'issued' and pay_inv."is_deleted" = false))`;
+
 export const orderListColumns = {
   id: orders.id,
   companyId: orders.companyId,
@@ -70,6 +78,7 @@ export const orderListColumns = {
   revisionNumber: orders.revisionNumber,
   rejectionReason: orders.rejectionReason,
   sentAt: orders.sentAt,
+  awaitingPayment: orderAwaitingPaymentSql,
   createdAt: orders.createdAt,
 };
 

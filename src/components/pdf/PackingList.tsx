@@ -1,4 +1,4 @@
-import { CompanyBrand, docDate, PdfDocument } from "@/components/pdf/PdfLayout";
+import { CompanyBrand, docDate, PdfDocument, SignatureBlock, type PdfSignature } from "@/components/pdf/PdfLayout";
 import type { CompanyProfile } from "@/lib/company-profile";
 
 /**
@@ -18,6 +18,8 @@ export interface PackingListData {
   cbm: number | null;
   marks: string | null;
   items: { cartonStart: number | null; cartonEnd: number | null; description: string | null; packingDetails: string | null }[];
+  /** Phase 7d: the live invoice's e-signature, else the PI's; null → line only. */
+  signature: PdfSignature | null;
 }
 
 const num = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -87,9 +89,7 @@ export function PackingList({ company, data }: { company: CompanyProfile; data: 
 
       <div className="footer-row">
         <div>{data.date ? docDate(data.date) : ""}</div>
-        <div className="signature">
-          <div className="sig-line">For {company.name}</div>
-        </div>
+        <SignatureBlock signature={data.signature} text={`For ${company.name}`} />
       </div>
     </PdfDocument>
   );

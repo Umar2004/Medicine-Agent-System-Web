@@ -29,6 +29,7 @@ import { PdfButtons } from "@/components/shared/PdfButtons";
 import { OrderStockCard } from "@/components/shared/OrderStockCard";
 import { PipelineProgress } from "@/components/shared/PipelineProgress";
 import { RevisionHistory } from "@/components/shared/RevisionHistory";
+import { CompleteOrderButton } from "@/components/shared/CompleteOrderButton";
 import { DocumentTypeBadge, InvoiceStatusBadge, OrderStatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -42,7 +43,7 @@ import { formatDate, formatDateTime, formatUsd, monYY } from "@/lib/format";
 import type { DocumentSectionKind } from "@/lib/validations/sections";
 import type { OrderDetail as Order } from "@/types/entities";
 
-type Action = "send" | "confirm" | "undo-batches" | "cancel" | "finalize" | "complete";
+type Action = "send" | "confirm" | "undo-batches" | "cancel" | "finalize";
 
 /** Actions that only change the status (no stock, no new documents) — shown before the server answers. */
 const OPTIMISTIC_STATUS: Partial<Record<Action, Order["status"]>> = { send: "sent", confirm: "confirmed" };
@@ -99,7 +100,6 @@ export function OrderDetail({ id }: { id: string }) {
         "undo-batches": "Batch assignment undone — stock restored",
         cancel: "Order cancelled",
         finalize: "Invoice created",
-        complete: "Order completed",
       };
       toast.success(messages[name]);
       if (name === "finalize" && "invoiceNumber" in result) {
@@ -319,18 +319,13 @@ export function OrderDetail({ id }: { id: string }) {
     }
     if (s === "invoiced" && can("manage_orders")) {
       buttons.push(
-        <Button
+        <CompleteOrderButton
           key="complete"
-          disabled={busy || o.activeInvoice?.status !== "issued"}
-          title={o.activeInvoice?.status !== "issued" ? "Issue the invoice first" : undefined}
-          onClick={async () => {
-            if (await confirmAction({ title: "Mark as completed?", text: "Use this once payment has been received.", confirmText: "Complete" }))
-              run("complete");
-          }}
-        >
-          <CheckCircle2 />
-          Complete
-        </Button>,
+          orderId={o.id}
+          orderNumber={o.orderNumber}
+          invoiceStatus={o.activeInvoice?.status}
+          disabled={busy}
+        />,
       );
     }
     const cancelPermission = s === "batch_assigned" ? "approve_orders" : "manage_proforma_invoices";

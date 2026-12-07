@@ -4,7 +4,7 @@ import { errors, handler, isUuid, likePattern, paginated, parsePagination, parse
 import { requireAuth } from "@/lib/auth";
 import { companyScope, resolveCompany } from "@/lib/company-context";
 import { BUSINESS_TIMEZONE, INVOICE_STATUSES, type InvoiceStatus } from "@/lib/constants";
-import { INVOICE_READ_ROUTES, invoiceListColumns, invoiceListQuery } from "@/lib/invoices";
+import { INVOICE_READ_ROUTES, invoiceAwaitingPaymentSql, invoiceListColumns, invoiceListQuery } from "@/lib/invoices";
 import { requireAnyModule } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
 import { INVOICE_SORT_FIELDS, type InvoiceSortField } from "@/lib/validations";
@@ -45,6 +45,7 @@ export const GET = handler(async (req) => {
     companyScope(invoices.companyId, companyId),
     status && (INVOICE_STATUSES as readonly string[]).includes(status) ? eq(invoices.status, status as InvoiceStatus) : undefined,
     customerId ? eq(orders.customerId, customerId) : undefined,
+    params.get("awaitingPayment") === "1" ? invoiceAwaitingPaymentSql : undefined,
     dateFrom ? sql`${localDate} >= ${dateFrom}::date` : undefined,
     dateTo ? sql`${localDate} <= ${dateTo}::date` : undefined,
     search

@@ -356,6 +356,8 @@ export interface OrderListItem {
   rejectionReason: string | null;
   /** Last time the PI was marked as sent. */
   sentAt: string | null;
+  /** Invoiced and its CI issued — waiting for "Mark as paid & complete" (Phase 7d). */
+  awaitingPayment: boolean;
   createdAt: string;
 }
 
@@ -618,6 +620,8 @@ export interface InvoiceListItem {
   customerName: string | null;
   consigneeName: string | null;
   totalAmountUsd: number;
+  /** Issued and the order not completed yet (Phase 7d). */
+  awaitingPayment: boolean;
   createdAt: string;
 }
 

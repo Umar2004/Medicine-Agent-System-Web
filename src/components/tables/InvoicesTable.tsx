@@ -9,7 +9,12 @@ import { DataTable } from "@/components/shared/DataTable";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { SearchInput } from "@/components/shared/SearchInput";
-import { INVOICE_STATUS_LABELS, InvoiceStatusBadge } from "@/components/shared/StatusBadge";
+import {
+  AWAITING_PAYMENT_LABEL,
+  AwaitingPaymentBadge,
+  INVOICE_STATUS_LABELS,
+  InvoiceStatusBadge,
+} from "@/components/shared/StatusBadge";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useCompany } from "@/hooks/use-company";
@@ -19,16 +24,21 @@ import { formatDate, formatUsd } from "@/lib/format";
 import type { InvoiceListItem, InvoiceStatus } from "@/types/entities";
 
 const ALL = "__all__";
+const AWAITING = "awaiting_payment";
 
 export function InvoicesTable() {
   const router = useRouter();
   const { companyId, isAllCompanies } = useCompany();
   const { params, search, setSearch, resetPage, tableProps } = useServerTable({ id: "createdAt", desc: true });
-  const [status, setStatus] = useState<InvoiceStatus | "">("");
+  // "awaiting_payment" (Phase 7d) = issued and the order not completed yet.
+  const [status, setStatus] = useState<InvoiceStatus | typeof AWAITING | "">("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
 
-  const filters = { ...params, status, dateFrom, dateTo };
+  const filters =
+    status === AWAITING
+      ? { ...params, status: "", awaitingPayment: "1", dateFrom, dateTo }
+      : { ...params, status, dateFrom, dateTo };
   const query = useQuery({
     queryKey: ["invoices", companyId, filters],
     queryFn: () => api.list<InvoiceListItem>("/api/invoices", filters),
@@ -71,7 +81,16 @@ export function InvoicesTable() {
         header: "Amount",
         cell: ({ row }) => <span className="font-mono">{formatUsd(row.original.totalAmountUsd)}</span>,
       },
-      { id: "status", header: "Status", cell: ({ row }) => <InvoiceStatusBadge status={row.original.status} /> },
+      {
+        id: "status",
+        header: "Status",
+        cell: ({ row }) => (
+          <div className="flex items-center gap-1.5">
+            <InvoiceStatusBadge status={row.original.status} />
+            {row.original.awaitingPayment && <AwaitingPaymentBadge />}
+          </div>
+        ),
+      },
       {
         id: "createdAt",
         header: "Date",
@@ -100,11 +119,11 @@ export function InvoicesTable() {
         <Select
           value={status || ALL}
           onValueChange={(v) => {
-            setStatus(v === ALL ? "" : (v as InvoiceStatus));
+            setStatus(v === ALL ? "" : (v as InvoiceStatus | typeof AWAITING));
             resetPage();
           }}
         >
-          <SelectTrigger className="w-40" aria-label="Status filter">
+          <SelectTrigger className="w-56" aria-label="Status filter">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -114,6 +133,7 @@ export function InvoicesTable() {
                 {INVOICE_STATUS_LABELS[s]}
               </SelectItem>
             ))}
+            <SelectItem value={AWAITING}>{AWAITING_PAYMENT_LABEL}</SelectItem>
           </SelectContent>
         </Select>
         <div className="flex items-center gap-2 text-sm text-text-secondary">

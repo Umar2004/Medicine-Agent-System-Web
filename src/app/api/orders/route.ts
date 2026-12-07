@@ -20,6 +20,7 @@ import {
   insertOrderItems,
   ORDER_READ_ROUTES,
   orderHeaderValues,
+  orderAwaitingPaymentSql,
   orderListColumns,
   orderListQuery,
 } from "@/lib/orders";
@@ -40,7 +41,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * PIs and CIs only — quotations have their own endpoint (/api/quotations).
- * GET ?documentType=proforma_invoice|commercial_invoice&status=a,b&customerId=&dateFrom=&dateTo=&search=
+ * GET ?documentType=proforma_invoice|commercial_invoice&status=a,b&customerId=&dateFrom=&dateTo=&search=&awaitingPayment=1
  */
 export const GET = handler(async (req) => {
   const user = await requireAuth(req);
@@ -72,6 +73,7 @@ export const GET = handler(async (req) => {
     companyScope(orders.companyId, companyId),
     documentType ? eq(orders.documentType, documentType as OrderDocumentType) : undefined,
     statuses.length ? inArray(orders.status, statuses) : undefined,
+    params.get("awaitingPayment") === "1" ? orderAwaitingPaymentSql : undefined,
     customerId ? eq(orders.customerId, customerId) : undefined,
     dateFrom ? sql`${localDate} >= ${dateFrom}::date` : undefined,
     dateTo ? sql`${localDate} <= ${dateTo}::date` : undefined,

@@ -1,11 +1,12 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { createElement, type ReactElement } from "react";
 import { CommercialInvoice } from "@/components/pdf/CommercialInvoice";
 import { PackingList } from "@/components/pdf/PackingList";
 import { ProformaInvoice, type ProformaData } from "@/components/pdf/ProformaInvoice";
 import { QuotationPdf } from "@/components/pdf/QuotationPdf";
-import { customers, db, orders, signatures } from "@/db";
+import type { PdfSignature } from "@/components/pdf/PdfLayout";
+import { customers, db, invoices, orders, signatures } from "@/db";
 import { errors } from "@/lib/api";
 import { getCompanyProfile, imageDataUri } from "@/lib/company-profile";
 import { getInvoiceDetail, invoicePartiesForOrder } from "@/lib/invoices";
@@ -25,6 +26,17 @@ import { getQuotationDetail } from "@/lib/quotations";
 export interface PdfDocument {
   element: ReactElement;
   options: PdfOptions & { filename: string };
+}
+
+/** A stored e-signature as printed: label + image data URI (null image if it can't be loaded). */
+async function loadPdfSignature(signatureId: string | null): Promise<PdfSignature | null> {
+  if (!signatureId) return null;
+  const [s] = await db
+    .select({ label: signatures.label, imageUrl: signatures.imageUrl })
+    .from(signatures)
+    .where(eq(signatures.id, signatureId))
+    .limit(1);
+  return s ? { label: s.label, dataUri: await imageDataUri(s.imageUrl) } : null;
 }
 
 export async function quotationPdf(id: string, companyId: string | null): Promise<PdfDocument | null> {
@@ -111,7 +123,7 @@ export async function proformaPdf(id: string, companyId: string | null): Promise
     }
   }
 
-  const company = await getCompanyProfile(order.companyId);
+  const [company, signature] = await Promise.all([getCompanyProfile(order.companyId), loadPdfSignature(order.signatureId)]);
   return {
     element: createElement(ProformaInvoice, {
       company,
@@ -136,6 +148,7 @@ export async function proformaPdf(id: string, companyId: string | null): Promise
         marks: order.marks,
         notes: order.notes,
         bank: order.bank,
+        signature, // Phase 7d: printed above the line, as on the CI
       },
     }),
     options: {
@@ -169,13 +182,7 @@ export async function invoicePreviewPdf(id: string, companyId: string | null): P
   const [company, parties, signature] = await Promise.all([
     getCompanyProfile(detail.companyId),
     invoicePartiesForOrder(db, row.order, row.customer),
-    row.order.signatureId
-      ? db
-          .select({ label: signatures.label, imageUrl: signatures.imageUrl })
-          .from(signatures)
-          .where(eq(signatures.id, row.order.signatureId))
-          .then(async ([s]) => (s ? { label: s.label, dataUri: await imageDataUri(s.imageUrl) } : null))
-      : Promise.resolve(null),
+    loadPdfSignature(row.order.signatureId),
   ]);
 
   // Same totals as finalize: freight always counts on the CI, whatever the PI showed.
@@ -300,7 +307,17 @@ export async function invoicePdf(id: string, companyId: string | null): Promise<
 export async function packingListPdf(id: string, companyId: string | null): Promise<PdfDocument | null> {
   const pl = await getPackingList(id, companyId);
   if (!pl) return null;
-  const company = await getCompanyProfile(pl.companyId);
+  // Phase 7d: the live invoice's signature (getPackingList drops a cancelled CI's id), else the PI's.
+  const [[sig], company] = await Promise.all([
+    db
+      .select({ invoiceSignatureId: invoices.signatureId, orderSignatureId: orders.signatureId })
+      .from(orders)
+      .leftJoin(invoices, pl.invoiceId ? eq(invoices.id, pl.invoiceId) : sql`false`)
+      .where(eq(orders.id, pl.orderId))
+      .limit(1),
+    getCompanyProfile(pl.companyId),
+  ]);
+  const signature = await loadPdfSignature(sig?.invoiceSignatureId ?? sig?.orderSignatureId ?? null);
 
   return {
     element: createElement(PackingList, {
@@ -321,6 +338,7 @@ export async function packingListPdf(id: string, companyId: string | null): Prom
           description: i.description,
           packingDetails: i.packingDetails,
         })),
+        signature,
       },
     }),
     options: {

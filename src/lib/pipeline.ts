@@ -25,6 +25,10 @@ export interface PipelineDeal {
 export interface NextAction {
   label: string;
   permission: PermissionKey;
+  /** DOM id of the button that does this step, when a page shows it (scrolled to from the hand-off text). */
+  anchor?: string;
+  /** Page with that button, used when the current page doesn't show it. */
+  href?: string;
 }
 
 export type StepState = "done" | "current" | "upcoming" | "skipped";
@@ -60,7 +64,13 @@ function locate(deal: PipelineDeal): Pick<PipelineView, "current" | "next" | "no
         if (!invoice || invoice.status === "draft") {
           return at("commercial_invoice", { label: "Complete and issue the invoice", permission: "manage_invoices" });
         }
-        return at("complete", { label: "Mark the order completed once payment is received", permission: "manage_orders" });
+        return at("complete", {
+          label: "Mark as paid & complete",
+          permission: "manage_orders",
+          // Phase 7d: the hand-off links to the button (on this page, else on the invoice page).
+          anchor: "complete-order",
+          href: `/invoices/${invoice.id}`,
+        });
       case "completed":
         return at("done", null, "Completed — packed, invoiced and paid.");
     }

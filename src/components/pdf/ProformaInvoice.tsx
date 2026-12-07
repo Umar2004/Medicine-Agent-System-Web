@@ -1,4 +1,15 @@
-import { BankDetails, Box, CompanyHeader, docDate, Lines, money, PdfDocument, type BankBlock } from "@/components/pdf/PdfLayout";
+import {
+  BankDetails,
+  Box,
+  CompanyHeader,
+  docDate,
+  Lines,
+  money,
+  PdfDocument,
+  SignatureBlock,
+  type BankBlock,
+  type PdfSignature,
+} from "@/components/pdf/PdfLayout";
 import type { CompanyProfile } from "@/lib/company-profile";
 import { cnfTotalLabel, SHIPPING_MODE, TOTAL_LABELS } from "@/lib/constants";
 import { monYY } from "@/lib/format";
@@ -58,6 +69,8 @@ export interface ProformaData {
   marks: string | null;
   notes: string | null;
   bank: BankBlock | null;
+  /** PI only (Phase 7d): the PI's e-signature, printed above the line. Quotations have none. */
+  signature?: PdfSignature | null;
 }
 
 const KINDS = {
@@ -222,9 +235,7 @@ export function PriceDocument({
       {k.signature && (
         <div className="footer-row">
           <div className="muted">Date: {docDate(data.createdAt)}</div>
-          <div className="signature">
-            <div className="sig-line">Authorised signature — For {company.name}</div>
-          </div>
+          <SignatureBlock signature={data.signature} text={`For ${company.name}`} fallbackLabel="Authorised signature" />
         </div>
       )}
 

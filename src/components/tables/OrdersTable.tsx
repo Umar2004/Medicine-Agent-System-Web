@@ -11,7 +11,13 @@ import { ErrorState } from "@/components/shared/ErrorState";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { SearchInput } from "@/components/shared/SearchInput";
 import { SelectCompanyNotice } from "@/components/shared/SelectCompanyNotice";
-import { DocumentTypeBadge, ORDER_STATUS_LABELS, OrderStatusBadge } from "@/components/shared/StatusBadge";
+import {
+  AWAITING_PAYMENT_LABEL,
+  AwaitingPaymentBadge,
+  DocumentTypeBadge,
+  ORDER_STATUS_LABELS,
+  OrderStatusBadge,
+} from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -24,13 +30,14 @@ import { formatDate, formatUsd } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { OrderDocumentType, OrderListItem, OrderStatus } from "@/types/entities";
 
-const TABS: { label: string; statuses: OrderStatus[] }[] = [
+const TABS: { label: string; statuses: OrderStatus[]; awaitingPayment?: boolean }[] = [
   { label: "All", statuses: [] },
   { label: "Draft", statuses: ["draft"] },
   { label: "Sent / negotiating", statuses: ["sent", "negotiating"] },
   { label: "Confirmed", statuses: ["confirmed"] },
   { label: ORDER_STATUS_LABELS.batch_assigned, statuses: ["batch_assigned"] },
   { label: "Invoiced", statuses: ["invoiced"] },
+  { label: AWAITING_PAYMENT_LABEL, statuses: ["invoiced"], awaitingPayment: true },
   { label: "Completed", statuses: ["completed"] },
   { label: "Cancelled", statuses: ["cancelled"] },
 ];
@@ -56,6 +63,7 @@ export function OrdersTable() {
   const filters = {
     ...params,
     status: TABS[tab].statuses.join(","),
+    awaitingPayment: TABS[tab].awaitingPayment ? "1" : "",
     documentType: docType === "all" ? "" : docType,
     dateFrom,
     dateTo,
@@ -117,6 +125,7 @@ export function OrdersTable() {
         cell: ({ row }) => (
           <div className="flex items-center gap-1.5">
             <OrderStatusBadge status={row.original.status} />
+            {row.original.awaitingPayment && <AwaitingPaymentBadge />}
             {row.original.status === "negotiating" && row.original.rejectionReason && (
               <Tooltip>
                 <TooltipTrigger asChild>

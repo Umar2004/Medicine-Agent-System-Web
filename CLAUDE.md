@@ -963,7 +963,10 @@ COMMERCIAL INVOICE (CI)     same orders row, document_type = commercial_invoice 
   - Exact copy of the PI lines + assigned batches (MFD/EXP from the batch)
   - Add invoice parties (consignee / notify / ordering), e-signature, bank details
   - Sections the PI left OFF are enforced: they must be filled before the CI can be issued
-  - Complete = payment received (only once the CI is issued)
+  - Complete = payment received (only once the CI is issued): "Mark as paid & complete" (`CompleteOrderButton`,
+    `manage_orders`) on BOTH the order page and the invoice page; disabled with "Issue the invoice first" while the
+    CI is a draft. The pipeline's "Next: Mark as paid & complete" scrolls to it (or opens the invoice page). Orders
+    tab / Invoices status filter "Issued — awaiting payment" (`awaitingPayment=1`; badge in both lists) (Phase 7d)
   - Cancel the CI → order back to batch_assigned + proforma_invoice (stock stays deducted, the packing
     list stays on the order); finalizing again creates a new CI with a new number and re-links the packing
     list (a default shipment reference moves to the new number). Cancelling the CI of a completed order
@@ -1048,8 +1051,9 @@ receiptId }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one trans
 - On the Commercial Invoice PDF, MFD/EXP come from the **assigned batch**, not the PI
 - Section 2 of the Packing page `/orders/[id]/packing` (`BatchesSection` + `src/components/batch-assignment/`;
   the old `/orders/[id]/assign-batches` redirects there): product list (search, status
-  filters, done → partial → pending) beside the selected line's `BatchRowsTable` (fixed column widths: 20-char batch no., compact MFD/EXP/Qty/Source, Delivery takes the rest,
-  truncated with a tooltip — no horizontal scroll at 1366 px; product list 280 px below 2xl; batch no. suggests usable
+  filters, done → partial → pending) beside the selected line's `BatchRowsTable` (fixed column widths: 20-char batch no., MFD/EXP 100 px (MM/YYYY), Qty 96 px (7 digits), Source;
+  Delivery takes the rest, truncated with a tooltip; a container query moves Delivery to a second line under its row
+  when the table is under 52rem (1366 px with the sidebar open) — no horizontal scroll; product list 280 px below 2xl; batch no. suggests usable
   batches with stock still available on the page — a zero-stock number typed by hand is a top-up; MFD/EXP locked when
   the batch is recorded; source Batch stock / Received (new or top-up); **Delivery** select "03 Dec 2026 · Supplier ·
   300 left", oldest first, a new row pre-selects the oldest delivery with stock left after the other rows (the first
@@ -1262,7 +1266,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 ### Orders (COMPANY-SCOPED) — PI and CI
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/orders` | List PIs and CIs (documentType, status, customer, date, search filters) |
+| GET | `/api/orders` | List PIs and CIs (documentType, status, customer, date, search filters; `awaitingPayment=1` = invoiced with an issued CI; rows carry `awaitingPayment`) |
 | POST | `/api/orders` | Create a PI directly (no quotation) → `draft`, number `PI-{code}-{seq}` |
 | GET/PUT/DELETE | `/api/orders/[id]` | Detail / edit PI (after sending: new revision, → `negotiating`) / delete draft PI |
 | PATCH | `/api/orders/[id]/sections` | `{ section: "bank", bankDetailId }` \| `{ section: "other", paymentTerms, marks, notes }` \| `{ section: "signature", signatureId }` (own signature): fill in a section without a revision or status change; turns it ON (`manage_proforma_invoices`; draft → batch_assigned) |
@@ -1288,7 +1292,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 ### Commercial Invoices (COMPANY-SCOPED)
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/invoices` | List (status, customer, date filters) |
+| GET | `/api/invoices` | List (status, customer, date filters; `awaitingPayment=1` = issued, order not completed; rows carry `awaitingPayment`) |
 | GET/PUT | `/api/invoices/[id]` | Detail (+ `missingEnforcedSections`) / save draft (parties, bank, signature, terms) |
 | POST | `/api/invoices/[id]/issue` | Issue (draft→issued); blocked until enforced sections are filled |
 | POST | `/api/invoices/[id]/cancel` | Cancel (order → batch_assigned + proforma_invoice, stock stays deducted) |
@@ -1349,11 +1353,12 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 ### Four PDF Types
 
 1. **Quotation** — A4 Landscape (QT; only the sections switched on)
-2. **Proforma Invoice** — A4 Landscape (PI)
+2. **Proforma Invoice** — A4 Landscape (PI); the PI's e-signature image above the signature line when set (Phase 7d)
 3. **Invoice** (CI) — A4 Landscape, with parties + signature. Printed heading and UI name are just "INVOICE" / "Invoice"; internally it stays `commercial_invoice`
 4. **Packing List** — A4 Portrait, the client's sample layout (audit/08 §6.10): "PACKING LIST", the shipment reference
    centred bold underlined, Carton No · Description of Item · Packing Details, the summary (Total Number of Cartons +
-   container info, Gross/Net Weight, CBM, Marks), date bottom-left. No batch, supplier, GRN or cost
+   container info, Gross/Net Weight, CBM, Marks), date bottom-left, signature bottom-right (the live invoice's
+   e-signature, else the PI's; none → line only — Phase 7d). No batch, supplier, GRN or cost
 
 ### Approach: Puppeteer
 
@@ -1374,7 +1379,8 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 - Print options (`show_generic_name` / `show_mfd` / `show_exp`) hide those columns on QT/PI PDFs. Once batches are assigned
   (PI after batch assignment, and the CI) Batch No., MFD and EXP come from the batch and always print; generic name still follows its toggle
 - Page numbering for multi-page invoices
-- E-signature image bottom-right on commercial invoices
+- E-signature image bottom-right on commercial invoices, PIs and packing lists (`SignatureBlock` in `PdfLayout`,
+  loaded as a data URI by `loadPdfSignature` in `pdf-documents.ts`); quotations have none
 - **Never cost or supplier data** (§7.1), and no stock-receipt data (GRN number, supplier, received date) — build PDF data in `src/lib/pdf-documents.ts` with explicit columns; run `npm run check:pdf-leaks`
 
 ---

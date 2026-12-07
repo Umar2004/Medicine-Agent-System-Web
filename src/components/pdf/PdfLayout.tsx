@@ -148,6 +148,35 @@ export function Lines({ values }: { values: (string | null | undefined)[] }) {
   );
 }
 
+/** An e-signature ready to print: the image as a data URI (null when it can't be loaded). */
+export interface PdfSignature {
+  label: string;
+  dataUri: string | null;
+}
+
+/**
+ * Bottom-right signature block shared by the CI, PI and packing list (Phase 7d): the image above the line when there
+ * is a signature, the line only otherwise. The line reads "{label} — {text}" (label = the signature's label, or
+ * `fallbackLabel` without one).
+ */
+export function SignatureBlock({
+  signature,
+  text,
+  fallbackLabel,
+}: {
+  signature: PdfSignature | null | undefined;
+  text: string;
+  fallbackLabel?: string;
+}) {
+  const label = signature?.label ?? fallbackLabel;
+  return (
+    <div className="signature">
+      {signature?.dataUri && <img src={signature.dataUri} alt="" />}
+      <div className="sig-line">{label ? `${label} — ${text}` : text}</div>
+    </div>
+  );
+}
+
 export interface BankBlock {
   bankName: string;
   accountNumber: string;

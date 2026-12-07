@@ -213,6 +213,9 @@ export async function createInvoiceFromOrder(
   return invoice;
 }
 
+/** Phase 7d: issued CI whose order is not completed yet — "Issued — awaiting payment" (`awaitingPayment=1`). */
+export const invoiceAwaitingPaymentSql = sql<boolean>`coalesce(${invoices.status} = 'issued' and ${orders.status} = 'invoiced', false)`;
+
 export const invoiceListColumns = {
   id: invoices.id,
   companyId: invoices.companyId,
@@ -225,6 +228,7 @@ export const invoiceListColumns = {
   customerName: sql<string | null>`coalesce(nullif(${customers.businessName}, ''), ${customers.name})`,
   consigneeName: invoices.consigneeName,
   totalAmountUsd: sql<number>`${invoices.totalAmountUsd}::float8`,
+  awaitingPayment: invoiceAwaitingPaymentSql,
   createdAt: invoices.createdAt,
 };
 

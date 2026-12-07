@@ -12,6 +12,7 @@ import { SignaturePicker } from "@/components/forms/SignaturePicker";
 import { EntityCombobox } from "@/components/shared/EntityCombobox";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { PdfButtons } from "@/components/shared/PdfButtons";
+import { CompleteOrderButton } from "@/components/shared/CompleteOrderButton";
 import { PipelineProgress } from "@/components/shared/PipelineProgress";
 import { InvoiceStatusBadge, OrderStatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -308,6 +309,16 @@ export function InvoiceDetail({ id }: { id: string }) {
           {inv.status !== "cancelled" && inv.packingListId && (
             <PdfButtons path={`/api/packing-lists/${inv.packingListId}/pdf`} label="Packing list PDF" />
           )}
+          {/* Phase 7d: completing the order lives here too — users working on the invoice look for it here. */}
+          {inv.orderId && inv.orderNumber && inv.orderStatus === "invoiced" && inv.status !== "cancelled" &&
+            !isAllCompanies && companyId === inv.companyId && can("manage_orders") && (
+              <CompleteOrderButton
+                orderId={inv.orderId}
+                orderNumber={inv.orderNumber}
+                invoiceStatus={inv.status}
+                disabled={busy}
+              />
+            )}
           {inv.status !== "cancelled" && inv.orderId && (canSee("/packing") || canSee("/orders")) && (
             <Button type="button" variant="outline" asChild>
               <Link href={`/orders/${inv.orderId}/packing`}>
