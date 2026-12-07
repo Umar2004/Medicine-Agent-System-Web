@@ -269,6 +269,8 @@ export async function batchesFedBy(tx: Transaction, receiptId: string): Promise<
  * Batch cost = weighted average of its intakes' receipt costs (audit/08 §13.4): Σ(intake qty × receipt cost) /
  * Σ(intake qty with a cost). Intakes from receipts without a cost are left out; none costed → NULL. The price type is
  * the latest costed intake's. Only batches with intakes are touched — older batches keep their legacy cost.
+ * A batch added by hand (Phase 8b) counts its hand-made part too: `manual_quantity` (fixed at creation) at
+ * `manual_cost_price` is one more term of the average, and its `manual_price_type` is used when no intake has a cost.
  * Internal only (`product_batches.cost_price` / `price_type`), copied to invoice lines at finalize.
  */
 export async function recomputeBatchCosts(tx: Transaction, batchIds: string[]): Promise<void> {
@@ -276,11 +278,15 @@ export async function recomputeBatchCosts(tx: Transaction, batchIds: string[]): 
   if (ids.length === 0) return;
   await tx.execute(sql`
     update app.product_batches b
-    set cost_price = s.avg_cost, price_type = s.price_type
+    set cost_price = round(
+          (coalesce(s.cost_sum, 0) + case when b.manual_cost_price is not null then coalesce(b.manual_quantity, 0) * b.manual_cost_price else 0 end)
+          / nullif(coalesce(s.costed_qty, 0) + case when b.manual_cost_price is not null then coalesce(b.manual_quantity, 0) else 0 end, 0),
+          2),
+        price_type = coalesce(s.price_type, case when b.manual_cost_price is not null then b.manual_price_type end)
     from (
       select bi.batch_id,
-             round(sum(bi.quantity * r.cost_price_lkr) filter (where r.cost_price_lkr is not null)
-                   / nullif(sum(bi.quantity) filter (where r.cost_price_lkr is not null), 0), 2) as avg_cost,
+             sum(bi.quantity * r.cost_price_lkr) filter (where r.cost_price_lkr is not null) as cost_sum,
+             sum(bi.quantity) filter (where r.cost_price_lkr is not null) as costed_qty,
              (array_agg(r.cost_price_type order by bi.created_at desc, bi.id desc)
                 filter (where r.cost_price_lkr is not null))[1] as price_type
       from app.batch_intakes bi

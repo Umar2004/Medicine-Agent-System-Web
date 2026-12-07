@@ -113,9 +113,13 @@ export const POST = handler(async (req) => {
         mfd: input.mfd,
         exp: input.exp,
         stockQuantity: input.stockQuantity,
-        // No intakes, so recomputeBatchCosts leaves this cost alone (until the batch is topped up from a delivery).
+        // The hand-made part is kept (quantity fixed at creation) so a later top-up from deliveries averages it in
+        // (recomputeBatchCosts). Until then the batch cost is simply the entered cost.
         costPrice: input.costPriceLkr == null ? null : input.costPriceLkr.toFixed(2),
         priceType: input.costPriceType || null,
+        manualQuantity: input.stockQuantity > 0 ? input.stockQuantity : null,
+        manualCostPrice: input.costPriceLkr == null ? null : input.costPriceLkr.toFixed(2),
+        manualPriceType: input.costPriceType || null,
         isActive: input.isActive && !isExpiredNow,
       })
       .returning({ id: productBatches.id });

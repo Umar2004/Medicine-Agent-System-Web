@@ -424,8 +424,12 @@ CREATE TABLE product_batches (
   exp                   TEXT,                   -- MM/YYYY (e.g. "08/2028")
   stock_quantity        INTEGER NOT NULL CHECK(stock_quantity >= 0),
   cost_price            DECIMAL(18,2),          -- INTERNAL (Phase 6): weighted average of its intakes' delivery costs
-                                                --   (recomputeBatchCosts); batches without intakes keep their legacy value
-  price_type            TEXT,                   -- type of the latest costed intake
+                                                --   (+ the hand-made part, below); batches without intakes keep their value
+  price_type            TEXT,                   -- type of the latest costed intake (else manual_price_type)
+  manual_quantity       INTEGER CHECK(manual_quantity IS NULL OR manual_quantity > 0),
+                                                -- Phase 8b: batch added by hand — quantity at creation (never changed)
+  manual_cost_price     DECIMAL(18,2),          --   … its entered cost per unit (LKR)
+  manual_price_type     TEXT,                   --   … wholesale | retail; all three NULL = not hand-made / before 8b
   is_active             BOOLEAN DEFAULT TRUE,
   created_at            TIMESTAMPTZ DEFAULT NOW(),
   updated_at            TIMESTAMPTZ DEFAULT NOW(),
@@ -915,7 +919,8 @@ COST (what we pay, LKR) is entered at RECEIVING (Phase 6, audit/08 §13.4) — i
       └── supplier price history: one row per costed receipt (source 'stock_receipt', company NULL, recorded_at =
           received_at) — kept in step by syncReceiptPrices (edit cost/supplier/product/date, clear, delete)
   Batch ── cost_price = weighted average of its intakes' delivery costs (uncosted intakes left out; none → NULL),
-           price_type = the latest costed intake's. Recomputed on packing (applyBatchAssignment) and on a cost edit
+           price_type = the latest costed intake's. A batch added by hand (§7.14) also counts manual_quantity at
+           manual_cost_price (its type is used when no intake has a cost). Recomputed on packing (applyBatchAssignment) and on a cost edit
            (recomputeBatchCosts in src/lib/stock-receipts.ts). Batches without intakes keep their legacy cost.
   Invoice ── finalize copies the batch cost to invoice_items.supplier_price_lkr / cost_price_type (snapshot: later
              delivery cost edits don't change it). Not shown on the CI page (Phase 7b) — kept for the reports (Phase 8).
@@ -1124,8 +1129,10 @@ receiptId }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one trans
 - Inactive batches excluded from batch assignment
 - **Adding a batch by hand** (Batches page "Add batch (correction)", `POST /api/batches`) bypasses Stock Receiving (no
   delivery / GRN): owner/admin only (+ `manage_batches`; others → 403, audited `PermissionDenied`), and it requires a
-  supplier, cost per unit (LKR) and wholesale/retail, stored as the batch's `cost_price` / `price_type` (no intakes, so
-  `recomputeBatchCosts` leaves it until the batch is topped up from a delivery). Editing a batch never changes its cost (Phase 8b)
+  supplier, cost per unit (LKR) and wholesale/retail, stored as the batch's `cost_price` / `price_type` and kept in
+  `manual_quantity` (the quantity at creation, never changed) / `manual_cost_price` / `manual_price_type` (migration
+  0015). When the batch is later topped up from deliveries, its hand-made part is one more term of the weighted average
+  (§7.1). Editing a batch never changes its cost (Phase 8b)
 
 ### 7.15 QT / PI Wizard (`forms/DocumentWizard.tsx`, also used by the edit pages)
 
@@ -1195,7 +1202,9 @@ export const ACTION_TYPES = {
 
 **Company scoping:** `company_id` is nullable on `user_logs` (login/logout events have no company). Filter by company when set; `owner` role sees all logs across companies. With a company selected, company-less
 events (logins, shared products / batches / stock receipts) are included when made by a member of that company or by
-an owner (owners belong to every company); the owner viewing a company sees every company-less event (Phase 8b).
+an owner — for the owner only shared-entity events (stock receipts, batches, stock, products, suppliers,
+manufacturers: `OWNER_SHARED_ACTIONS`), not logins / password / token events. The owner viewing a company sees every
+company-less event (Phase 8b).
 
 ---
 
