@@ -63,7 +63,7 @@ export function EntityCombobox({
           disabled={disabled}
           className="w-full justify-between font-normal"
         >
-          <span className={cn("truncate", !selected && "text-muted-foreground")}>
+          <span className={cn("truncate", !selected && "text-muted-foreground")} title={selected?.label}>
             {selected ? (
               <>
                 {selected.label}
@@ -76,7 +76,8 @@ export function EntityCombobox({
           <ChevronsUpDown className="opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-(--radix-popover-trigger-width) p-0" align="start">
+      {/* At least 360 px wide: in narrow table cells (Receive stock) product names were cut off. */}
+      <PopoverContent className="w-(--radix-popover-trigger-width) min-w-[min(360px,calc(100vw-2rem))] p-0" align="start">
         <Command>
           <CommandInput placeholder={searchPlaceholder} />
           <CommandList>
@@ -108,8 +109,10 @@ export function EntityCombobox({
               {options.map((o) => (
                 <CommandItem key={o.value} value={`${o.label} ${o.hint ?? ""} ${o.value}`} onSelect={() => pick(o.value)}>
                   <Check className={cn(o.value === value ? "opacity-100" : "opacity-0")} />
-                  <span className="truncate">{o.label}</span>
-                  {o.hint && <span className="ml-auto truncate text-xs text-text-muted">{o.hint}</span>}
+                  <span className="min-w-0 truncate" title={o.label}>
+                    {o.label}
+                  </span>
+                  {o.hint && <span className="ml-auto shrink-0 text-xs text-text-muted">{o.hint}</span>}
                 </CommandItem>
               ))}
             </CommandGroup>

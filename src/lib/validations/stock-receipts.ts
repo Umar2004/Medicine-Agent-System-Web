@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { PRICE_TYPES } from "../constants";
-import { optionalText } from "./common";
-import { moneyField } from "./quotations";
+import { moneyField, optionalText } from "./common";
 
 /** Up to a day ahead is accepted (time zones / clock skew); a receipt can't be in the real future. */
 const MAX_FUTURE_MS = 24 * 60 * 60 * 1000;

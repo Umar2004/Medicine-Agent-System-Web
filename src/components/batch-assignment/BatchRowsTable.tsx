@@ -217,11 +217,12 @@ export function BatchRowsTable({
                     <td className="px-1.5 py-2">
                       {canTopUp ? (
                         <Select value={row.topUp ? "received" : "existing"} onValueChange={(v) => onChange(row.key, { topUp: v === "received" })}>
-                          <SelectTrigger className="w-full px-2 text-xs" aria-label="Source">
+                          {/* "Batch" (not "Batch stock"): the long label was cut off in the 108 px column. */}
+                          <SelectTrigger className="w-full px-2 text-xs" aria-label="Source" title="Source: batch stock or received">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="existing">Batch stock</SelectItem>
+                            <SelectItem value="existing">Batch</SelectItem>
                             <SelectItem value="received">Received</SelectItem>
                           </SelectContent>
                         </Select>

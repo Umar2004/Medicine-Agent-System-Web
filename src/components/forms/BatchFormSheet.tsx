@@ -9,12 +9,13 @@ import { FormField } from "@/components/forms/FormField";
 import { MonthYearInput } from "@/components/forms/MonthYearInput";
 import { EntityCombobox } from "@/components/shared/EntityCombobox";
 import { FormSheet } from "@/components/shared/FormSheet";
+import { PriceTypeToggle } from "@/components/shared/PriceTypeToggle";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { confirmAction, showError, showWarning } from "@/lib/alerts";
 import { api, ApiClientError, errorMessage } from "@/lib/api-client";
-import { batchSchema, type BatchInput } from "@/lib/validations/batches";
+import { batchCreateSchema, batchSchema, type BatchInput } from "@/lib/validations/batches";
 import type { Batch, BatchDetail, Product, SupplierOption } from "@/types/entities";
 
 function toFormValues(batch: Batch | null | undefined, productId?: string): BatchInput {
@@ -26,6 +27,8 @@ function toFormValues(batch: Batch | null | undefined, productId?: string): Batc
     stockQuantity: batch?.stockQuantity ?? 0,
     supplierId: batch?.supplierId ?? "",
     isActive: batch?.isActive ?? true,
+    costPriceLkr: null,
+    costPriceType: "",
   };
 }
 
@@ -45,7 +48,8 @@ export function BatchFormSheet({
   const isEdit = !!batch;
   const queryClient = useQueryClient();
   const { register, handleSubmit, control, reset, formState } = useForm<BatchInput>({
-    resolver: zodResolver(batchSchema),
+    // Adding by hand (owner/admin, Phase 8b) needs supplier + cost; editing never changes the cost.
+    resolver: zodResolver(isEdit ? batchSchema : batchCreateSchema),
     defaultValues: toFormValues(batch, productId),
   });
   const { errors } = formState;
@@ -126,8 +130,12 @@ export function BatchFormSheet({
     <FormSheet
       open={open}
       onOpenChange={onOpenChange}
-      title={isEdit ? `Edit batch ${batch.batchNumber}` : "Receive stock — new batch"}
-      description="Batches are shared by all companies. A batch's cost comes from the deliveries it was made from."
+      title={isEdit ? `Edit batch ${batch.batchNumber}` : "Add batch by hand (correction)"}
+      description={
+        isEdit
+          ? "Batches are shared by all companies. A batch's cost comes from the deliveries it was made from."
+          : "For corrections only: this stock has no delivery or GRN. Normally record the delivery on Stock Receiving — the batch is made at packing."
+      }
       formId="batch-form"
       onSubmit={onSubmit}
       submitLabel={isEdit ? "Save changes" : "Add batch"}
@@ -206,7 +214,7 @@ export function BatchFormSheet({
         />
       </FormField>
 
-      <FormField label="Supplier" htmlFor="supplierId" error={errors.supplierId?.message}>
+      <FormField label="Supplier" htmlFor="supplierId" error={errors.supplierId?.message} required={!isEdit}>
         <Controller
           control={control}
           name="supplierId"
@@ -218,12 +226,52 @@ export function BatchFormSheet({
               options={supplierOptions}
               placeholder={suppliers.isLoading ? "Loading suppliers…" : "Select supplier"}
               searchPlaceholder="Search suppliers…"
-              noneLabel="— No supplier —"
+              noneLabel={isEdit ? "— No supplier —" : undefined}
               disabled={suppliers.isLoading}
+              invalid={!!errors.supplierId}
             />
           )}
         />
       </FormField>
+
+      {!isEdit && (
+        <div className="grid grid-cols-2 gap-4">
+          <FormField
+            label="Cost per unit (LKR)"
+            htmlFor="costPriceLkr"
+            error={errors.costPriceLkr?.message}
+            hint="Internal — never printed."
+            required
+          >
+            <Input
+              id="costPriceLkr"
+              type="number"
+              min={0}
+              step="0.01"
+              inputMode="decimal"
+              className="font-mono"
+              aria-invalid={!!errors.costPriceLkr || undefined}
+              {...register("costPriceLkr", {
+                setValueAs: (v: unknown) => (v === "" || v === null || v === undefined ? null : Number(v)),
+              })}
+            />
+          </FormField>
+          <FormField label="Price type" htmlFor="costPriceType" error={errors.costPriceType?.message} required>
+            <Controller
+              control={control}
+              name="costPriceType"
+              render={({ field }) => (
+                <PriceTypeToggle
+                  value={field.value ?? ""}
+                  onChange={field.onChange}
+                  label="Price type"
+                  invalid={!!errors.costPriceType}
+                />
+              )}
+            />
+          </FormField>
+        </div>
+      )}
 
       <Controller
         control={control}

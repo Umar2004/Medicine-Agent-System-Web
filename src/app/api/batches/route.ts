@@ -21,8 +21,7 @@ import { getRequestMeta } from "@/lib/request-meta";
 import {
   BATCH_SORT_FIELDS,
   BATCH_STATUSES,
-  batchSchema,
-  emptyToNull,
+  batchCreateSchema,
   monthIndex,
   type BatchSortField,
   type BatchStatus,
@@ -90,11 +89,17 @@ export const POST = handler(async (req) => {
   const user = await requireAuth(req);
   const meta = getRequestMeta(req);
   await requirePermission(user, "manage_batches", { meta, companyId: null });
+  // Phase 8b (audit/11 #7): adding a batch by hand bypasses Stock Receiving (no delivery, GRN or delivery cost), so
+  // it is a correction tool for owner/admin only, and it needs a supplier and a cost per unit.
+  if (user.role !== "owner" && user.role !== "admin") {
+    auditLog({ user, companyId: null, actionType: ACTION_TYPES.PERMISSION_DENIED, entityName: "Batch (add by hand)", meta });
+    throw errors.forbidden("Only an owner or admin can add a batch by hand. Record deliveries on Stock Receiving; batches are made at packing.");
+  }
 
-  const input = await parseBody(req, batchSchema);
+  const input = await parseBody(req, batchCreateSchema);
   await assertProductExists(input.productId);
   await assertBatchNumberFree(input.productId, input.batchNumber);
-  const supplierId = emptyToNull(input.supplierId);
+  const supplierId = input.supplierId;
   await assertSupplierExists(supplierId);
   const isExpiredNow = monthIndex(input.exp) < currentMonthIndex();
 
@@ -108,6 +113,9 @@ export const POST = handler(async (req) => {
         mfd: input.mfd,
         exp: input.exp,
         stockQuantity: input.stockQuantity,
+        // No intakes, so recomputeBatchCosts leaves this cost alone (until the batch is topped up from a delivery).
+        costPrice: input.costPriceLkr == null ? null : input.costPriceLkr.toFixed(2),
+        priceType: input.costPriceType || null,
         isActive: input.isActive && !isExpiredNow,
       })
       .returning({ id: productBatches.id });

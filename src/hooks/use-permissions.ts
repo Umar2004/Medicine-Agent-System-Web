@@ -13,5 +13,5 @@ export function usePermissions() {
   const can = useCallback((key: PermissionKey) => isOwner || keys.has(key), [isOwner, keys]);
   const canSee = useCallback((route: string) => isOwner || routes.has(route), [isOwner, routes]);
 
-  return { can, canSee, isOwner, ready: !!session };
+  return { can, canSee, isOwner, role: session?.user.role ?? null, ready: !!session };
 }

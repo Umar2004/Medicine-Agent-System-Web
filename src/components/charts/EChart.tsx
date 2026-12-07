@@ -1,9 +1,9 @@
 "use client";
 
-import type { EChartsOption } from "echarts";
+import type { ECharts, EChartsOption } from "echarts";
 import dynamic from "next/dynamic";
 import { useTheme } from "next-themes";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 
 
@@ -75,6 +75,7 @@ export function EChart({
 }) {
   const { resolvedTheme } = useTheme();
   const theme = resolvedTheme === "dark" ? "dark" : "light";
+  const chartRef = useRef<ECharts | null>(null);
 
   const option = useMemo<EChartsOption>(() => {
     const c = CHART_THEMES[theme];
@@ -153,8 +154,23 @@ export function EChart({
   }, [kind, categories, series, theme]);
 
   return (
-    <div role="img" aria-label={ariaLabel} className={className}>
-      <ReactECharts option={option} style={{ height: "100%", width: "100%" }} notMerge lazyUpdate />
+    // `isolate` keeps the tooltip's huge z-index inside the chart, so a sheet opened over it (the Reports
+    // drill-down) covers the tooltip; leaving the chart hides it.
+    <div
+      role="img"
+      aria-label={ariaLabel}
+      className={`isolate ${className}`}
+      onPointerLeave={() => chartRef.current?.dispatchAction({ type: "hideTip" })}
+    >
+      <ReactECharts
+        option={option}
+        style={{ height: "100%", width: "100%" }}
+        notMerge
+        lazyUpdate
+        onChartReady={(chart: ECharts) => {
+          chartRef.current = chart;
+        }}
+      />
     </div>
   );
 }

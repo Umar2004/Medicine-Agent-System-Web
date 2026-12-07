@@ -244,7 +244,7 @@ export function SupplierPricesTable() {
     <div className="space-y-6">
       <PageHeader
         title="Supplier prices"
-        description="What suppliers charge for each product, in LKR. Prices are recorded automatically from batches. Click a product to compare."
+        description="What suppliers charge for each product, in LKR. Prices are recorded automatically from deliveries (Stock Receiving). Click a product to compare."
       />
       <SearchInput onSearch={setSearch} placeholder="Search product name, generic or number…" />
       {query.isError ? (

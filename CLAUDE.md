@@ -1122,6 +1122,10 @@ receiptId }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one trans
 - Auto-set to `false` when expired (checked on access)
 - Can be manually toggled by warehouse_staff/manager (e.g. quality issue, recall)
 - Inactive batches excluded from batch assignment
+- **Adding a batch by hand** (Batches page "Add batch (correction)", `POST /api/batches`) bypasses Stock Receiving (no
+  delivery / GRN): owner/admin only (+ `manage_batches`; others → 403, audited `PermissionDenied`), and it requires a
+  supplier, cost per unit (LKR) and wholesale/retail, stored as the batch's `cost_price` / `price_type` (no intakes, so
+  `recomputeBatchCosts` leaves it until the batch is topped up from a delivery). Editing a batch never changes its cost (Phase 8b)
 
 ### 7.15 QT / PI Wizard (`forms/DocumentWizard.tsx`, also used by the edit pages)
 
@@ -1189,7 +1193,9 @@ export const ACTION_TYPES = {
 
 **Implementation:** Fire-and-forget async logging, JSON serialize old/new values, denormalize username, track IP + user agent.
 
-**Company scoping:** `company_id` is nullable on `user_logs` (login/logout events have no company). Filter by company when set; `owner` role sees all logs across companies.
+**Company scoping:** `company_id` is nullable on `user_logs` (login/logout events have no company). Filter by company when set; `owner` role sees all logs across companies. With a company selected, company-less
+events (logins, shared products / batches / stock receipts) are included when made by a member of that company or by
+an owner (owners belong to every company); the owner viewing a company sees every company-less event (Phase 8b).
 
 ---
 
@@ -1227,7 +1233,8 @@ export const ACTION_TYPES = {
 | Method | Route | Description |
 |--------|-------|-------------|
 | GET | `/api/batches` | List (filters: expiry/stock/active) |
-| GET/POST/PUT/DELETE | `/api/batches/[id]` | CRUD |
+| POST | `/api/batches` | Add a batch by hand — owner/admin only, supplier + cost required (§7.14) |
+| GET/PUT/DELETE | `/api/batches/[id]` | Detail / edit (cost unchanged) / soft-delete |
 | PATCH | `/api/batches/[id]/stock` | Update stock only |
 | POST | `/api/batches/[id]/restore` | Restore a soft-deleted batch (`manage_batches`; audited `BatchUpdated` with `restored: true`). `GET /api/batches?deleted=1` lists deleted batches (Batches page "Show deleted") |
 
@@ -1448,6 +1455,9 @@ Manufacturers, Invoice Value. Features: 5-min cache, Excel/PDF export, owner cro
 - **Tailwind CSS v4** only — no inline styles
 - **Zod** validation on both client and server
 - **Sonner** toasts for feedback
+- **Session / permissions are client-only:** `useSession` (and so `usePermissions`) returns no data until hydration is
+  done (`useHydrated`), so permission-gated UI renders the same HTML as the server (no hydration error) — Phase 8b
+- Number inputs have no browser spinners (global CSS in `globals.css`); `EntityCombobox` lists are at least 360 px wide
 - Custom components: `PascalCase.tsx` (e.g., `QuotationWizard.tsx`, `DataTable.tsx`). shadcn `ui/` files stay kebab-case as generated. Pages: kebab-case dirs. Utilities: camelCase.
 
 ---

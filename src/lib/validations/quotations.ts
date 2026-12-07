@@ -1,17 +1,11 @@
 import { z } from "zod";
 import { QUOTATION_STATUSES } from "../constants";
 import { monthIndex, MONTH_YEAR_RE } from "./batches";
-import { optionalText, optionalUuid } from "./common";
+import { moneyField, optionalText, optionalUuid } from "./common";
 
 // Schemas shared by quotations (QT) and proforma invoices (PI). Both use the same line items and
 // header fields; only the section-toggle defaults differ (QT: off, PI: on — set by the form/DB).
 
-export const moneyField = (label: string) =>
-  z
-    .number({ error: `Enter ${label}` })
-    .min(0, "Cannot be negative")
-    .max(1_000_000_000)
-    .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, "At most 2 decimal places");
 
 /**
  * One line on a QT or PI — never carries a batch (batches are assigned on the PI later).

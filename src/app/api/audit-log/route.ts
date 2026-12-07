@@ -12,8 +12,10 @@ const localDay = sql`(${userLogs.createdAt} at time zone ${BUSINESS_TIMEZONE})::
 
 /**
  * Owner with no company selected sees everything. With a company selected (always, for other
- * roles): that company's events, plus company-less ones (logins, shared products and batches)
- * by people who belong to it.
+ * roles): that company's events, plus company-less ones (logins, shared products, batches, stock
+ * receipts) by people who belong to it. Owners belong to every company (they have no
+ * user_company_access rows), so their company-less events count too; the owner viewing a company
+ * sees every company-less event (Phase 8b — shared events were only visible in "All companies").
  */
 export const GET = handler(async (req) => {
   const user = await requireAuth(req);
@@ -37,7 +39,10 @@ export const GET = handler(async (req) => {
           eq(userLogs.companyId, companyId),
           and(
             isNull(userLogs.companyId),
-            sql`${userLogs.userId} in (select user_id from app.user_company_access where company_id = ${companyId}::uuid)`,
+            user.role === "owner"
+              ? undefined
+              : sql`(${userLogs.userId} in (select user_id from app.user_company_access where company_id = ${companyId}::uuid)
+                  or ${userLogs.userId} in (select id from app.users where role = 'owner'))`,
           ),
         )
       : undefined,

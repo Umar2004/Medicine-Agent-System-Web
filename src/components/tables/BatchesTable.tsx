@@ -38,8 +38,10 @@ export function BatchesTable({
 }) {
   const embedded = !!productId;
   const queryClient = useQueryClient();
-  const { can } = usePermissions();
+  const { can, role } = usePermissions();
   const canManage = can("manage_batches");
+  // Adding a batch by hand bypasses Stock Receiving: owner/admin only, as a correction tool (Phase 8b).
+  const canAddByHand = canManage && (role === "owner" || role === "admin");
   const { params, search, setSearch, resetPage, tableProps } = useServerTable({ id: "exp" });
   const [productFilter, setProductFilter] = useState("");
   const [status, setStatus] = useState<BatchStatus | "">(initialStatus);
@@ -198,16 +200,18 @@ export function BatchesTable({
     return cols;
   }, [embedded, canManage, isDeleting, remove, showDeleted, isRestoring, restore]);
 
-  const addButton = canManage && (
+  const addButton = canAddByHand && (
     <Button
       size={embedded ? "sm" : "default"}
+      variant="outline"
+      title="Correction tool: record deliveries on Stock Receiving — batches are made at packing"
       onClick={() => {
         setEditing(null);
         setSheetOpen(true);
       }}
     >
       <Plus />
-      {embedded ? "Add batch" : "New batch"}
+      Add batch (correction)
     </Button>
   );
 
