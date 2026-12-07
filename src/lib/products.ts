@@ -23,10 +23,14 @@ export const batchStockSql = (productId: AnyColumn | SQL): SQL<number> =>
 export const productStockSql = (productId: AnyColumn | SQL): SQL<number> =>
   sql<number>`(${unbatchedStockSql(productId)} + ${batchStockSql(productId)})`;
 
-/** Legacy stock value at the old batch cost (inventory report until Phase 7). Unbatched stock has no cost. */
-export const legacyBatchStockValueSql = (productId: AnyColumn | SQL): SQL<number> =>
-  sql<number>`coalesce((select sum(sv_.stock_quantity * coalesce(sv_.cost_price, 0)) from app.product_batches sv_
-    where sv_.product_id = ${productId} and sv_.is_deleted = false), 0)::float8`;
+/**
+ * True when the order needs more of some product than is on hand (Phase 8): per product, Σ ordered on the order >
+ * product stock. Same rule as the PI page's "Stock for this order" card (`GET /api/orders/[id]/stock`). Pass a
+ * fully qualified order id (e.g. sql`"app"."orders"."id"` or sql`o.id`).
+ */
+export const orderShortOfStockSql = (orderId: AnyColumn | SQL): SQL<boolean> =>
+  sql<boolean>`exists (select 1 from app.order_items os_ where os_.order_id = ${orderId}
+    group by os_.product_id having sum(os_.quantity) > ${productStockSql(sql`os_.product_id`)})`;
 
 /** Non-deleted batch count. */
 export const batchCountSql = (productId: AnyColumn | SQL): SQL<number> =>

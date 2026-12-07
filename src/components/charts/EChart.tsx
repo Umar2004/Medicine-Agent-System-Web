@@ -41,7 +41,7 @@ const CHART_THEMES = {
   },
 } as const;
 
-export type ValueKind = "text" | "number" | "usd" | "lkr" | "date";
+export type ValueKind = "text" | "number" | "usd" | "lkr" | "date" | "percent";
 
 export interface ChartSeries {
   name: string;
@@ -54,6 +54,7 @@ export function formatValue(value: number, kind: ValueKind, compact = false): st
   const opts: Intl.NumberFormatOptions = compact ? { notation: "compact", maximumFractionDigits: 1 } : {};
   if (kind === "usd") return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", ...(compact ? opts : {}) }).format(value);
   if (kind === "lkr") return `${new Intl.NumberFormat("en-US", compact ? opts : { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)} LKR`;
+  if (kind === "percent") return `${new Intl.NumberFormat("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value)}%`;
   return new Intl.NumberFormat("en-US", opts).format(value);
 }
 

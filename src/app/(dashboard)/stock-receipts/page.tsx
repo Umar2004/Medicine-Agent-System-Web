@@ -12,5 +12,11 @@ export default async function StockReceiptsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
-  return <StockReceiptsTable initialProductId={uuidParam(sp.productId)} />;
+  return (
+    <StockReceiptsTable
+      initialProductId={uuidParam(sp.productId)}
+      initialUnbatched={sp.unbatched === "1"}
+      initialCostMissing={sp.costMissing === "1"}
+    />
+  );
 }

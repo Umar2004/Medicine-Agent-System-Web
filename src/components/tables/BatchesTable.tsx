@@ -27,14 +27,22 @@ import type { Batch, BatchStatus, Product } from "@/types/entities";
 const ALL = "__all__";
 const muted = <span className="text-text-muted">—</span>;
 
-export function BatchesTable({ productId }: { /** Embedded on a product page: fixed product, no page header. */ productId?: string }) {
+export function BatchesTable({
+  productId,
+  initialStatus = "",
+}: {
+  /** Embedded on a product page: fixed product, no page header. */
+  productId?: string;
+  /** From the URL (`/batches?status=near_expiry`, dashboard tile — Phase 8). */
+  initialStatus?: BatchStatus | "";
+}) {
   const embedded = !!productId;
   const queryClient = useQueryClient();
   const { can } = usePermissions();
   const canManage = can("manage_batches");
   const { params, search, setSearch, resetPage, tableProps } = useServerTable({ id: "exp" });
   const [productFilter, setProductFilter] = useState("");
-  const [status, setStatus] = useState<BatchStatus | "">("");
+  const [status, setStatus] = useState<BatchStatus | "">(initialStatus);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<Batch | null>(null);
   // "Show deleted" lists only soft-deleted batches, each with a Restore action (manage_batches).

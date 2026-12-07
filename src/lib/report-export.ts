@@ -7,6 +7,7 @@ const NUM_FMT: Partial<Record<ValueKind, string>> = {
   usd: '"$"#,##0.00',
   lkr: '#,##0.00 "LKR"',
   date: "dd mmm yyyy",
+  percent: '0.0"%"',
 };
 
 function cellValue(value: string | number | null, kind: ValueKind): string | number | Date | null {
@@ -79,6 +80,8 @@ function display(value: string | number | null | undefined, kind: ValueKind): st
       return `$${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     case "lkr":
       return `${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} LKR`;
+    case "percent":
+      return `${Number(value).toFixed(1)}%`;
     case "date":
       return new Date(String(value)).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Colombo" });
     default:
@@ -92,7 +95,7 @@ export function reportToPdfData(report: ReportResult): ReportPdfData {
     subtitle: report.subtitle,
     generatedAt: display(report.generatedAt, "date"),
     summary: report.summary.map((s) => ({ label: s.label, value: display(s.value, s.kind) })),
-    columns: report.columns.map((c) => ({ header: c.header, numeric: c.kind === "number" || c.kind === "usd" || c.kind === "lkr" })),
+    columns: report.columns.map((c) => ({ header: c.header, numeric: c.kind === "number" || c.kind === "usd" || c.kind === "lkr" || c.kind === "percent" })),
     rows: report.rows.map((r) => report.columns.map((c) => display(r[c.key], c.kind))),
   };
 }

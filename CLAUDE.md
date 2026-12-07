@@ -984,7 +984,8 @@ PACKING (Phase 7)           /orders/[id]/packing — between Confirm and Invoice
      saving deducts stock → "Packed". After both: "Packed — create the invoice".
   - Finalize links the list to the CI; an empty or default reference (AIR SHIPMENT {PI no. or an earlier CI
     no.}) becomes AIR SHIPMENT {CI no.}; a typed one is kept (attachPackingListToInvoice).
-  - Sidebar "Packing" lists orders from confirmed on by state (To pack · Packed · Invoiced · Completed).
+  - Sidebar "Packing" lists orders from confirmed on by state (To pack · Packed · Invoiced · Completed); "To pack"
+    splits into Waiting for stock / Ready to pack (`?state=to_pack&stock=short|ready`, Phase 8).
 ```
 
 **Pipeline UI:** `PipelineProgress` (QT, PI, packing and CI pages) shows the five steps
@@ -1074,7 +1075,9 @@ receiptId }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one trans
   (not deleted). Always use the helpers in `src/lib/products.ts` (`productStockSql`, `unbatchedStockSql`,
   `batchStockSql`) — never sum batches alone. Product list/detail show the split (tooltip / Stock card)
 - Compare **product total stock** against the product's threshold
-- Alert shown on dashboard and product list
+- Alert shown on dashboard and product list (`/products?lowStock=1` = the dashboard count)
+- **Short of stock** (an order): per product, Σ ordered on the order > product stock — `orderShortOfStockSql` in
+  `src/lib/products.ts`; the PI's "Stock for this order" card, the dashboard and the Packing filter use the same rule
 
 ### 7.10 Deletion & Cancellation
 
@@ -1214,7 +1217,7 @@ export const ACTION_TYPES = {
 ### Products (SHARED)
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/products` | List (paginated, search) |
+| GET | `/api/products` | List (paginated, search; `lowStock=1` = stock below threshold, §7.9) |
 | GET/POST/PUT/DELETE | `/api/products/[id]` | CRUD |
 | GET | `/api/products/[id]/valid-batches` | Packing data: usable batches (active, in stock, not expired) + `knownBatches` (all) + `received` (open deliveries, oldest first) |
 | GET | `/api/products/[id]/best-supplier-price` | Best supplier price |
@@ -1308,7 +1311,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 ### Packing Lists (COMPANY-SCOPED)
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/packing-lists?state=all\|to_pack\|packed\|invoiced\|completed&orderId=&search=` | One row per order from `confirmed` on, with its packing list and live CI (Packing page list) |
+| GET | `/api/packing-lists?state=all\|to_pack\|packed\|invoiced\|completed&stock=short\|ready&orderId=&search=` | One row per order from `confirmed` on, with its packing list and live CI (Packing page list); `stock` = confirmed orders short of stock / ready (§7.9); rows carry `stockShort` |
 | POST | `/api/packing-lists` | Create for an order (`{ orderId, … }`): one per order, order `confirmed` / `batch_assigned` / `invoiced`; line products must be on the order |
 | GET/PUT/DELETE | `/api/packing-lists/[id]` | Detail / update / hard delete — blocked once the order is completed or cancelled; every update audited |
 | GET | `/api/packing-lists/[id]/pdf` | Packing List PDF (before the invoice: with the PI number) |
@@ -1316,17 +1319,21 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 ### Dashboard
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/dashboard` | KPIs + chart data |
+| GET | `/api/dashboard` | KPIs + chart data (Phase 8 KPIs: waiting for stock, ready to pack, packed not invoiced, unbatched stock, deliveries without cost — each tile links to its filtered list) |
 
 ### Reports
 | Method | Route | Description |
 |--------|-------|-------------|
 | GET | `/api/reports/inventory` | Inventory report |
 | GET | `/api/reports/expiry` | Expiry report |
-| GET | `/api/reports/orders` | Orders/sales report |
+| GET | `/api/reports/receiving` | Stock receiving report (`supplierId`, `productId`, dates) |
+| GET | `/api/reports/orders` | Orders/sales report — `usdLkrRate` required (cost/profit) |
 | GET | `/api/reports/customers` | Customer report |
 | GET | `/api/reports/manufacturers` | Manufacturer report |
-| GET | `/api/reports/invoice-value` | Invoice value report |
+| GET | `/api/reports/invoice-value` | Invoice value report — `usdLkrRate` required (cost/profit) |
+| GET | `/api/reports/invoice-profit/[id]?usdLkrRate=` | Per-line cost / revenue / profit of one invoice (report drill-down) |
+
+All take `format=json\|xlsx\|pdf`, `dateFrom`/`dateTo`, `refresh=1`, `scope=all` (admin); `view_reports`.
 
 ### Audit Log
 | Method | Route | Description |
@@ -1387,8 +1394,22 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 
 ## 11. REPORTS
 
-6 types: Inventory, Expiry, Orders, Customers, Manufacturers, Invoice Value.
-Features: 5-min cache, Excel/PDF export, owner cross-company view, time-series bucketing.
+7 types (`src/lib/reports.ts`, `/reports`, `view_reports`): Inventory, Expiry, Stock receiving, Orders, Customers,
+Manufacturers, Invoice Value. Features: 5-min cache, Excel/PDF export, owner cross-company view, time-series bucketing.
+
+**Cost & profit (Phase 8)** — the Reports page is the only place that shows invoice cost and profit:
+- **USD → LKR rate** typed in the toolbar; not stored; sent as `?usdLkrRate=`; part of the cache key; printed in the
+  subtitle ("Rate used: 1 USD = 299.50 LKR"), so in the Excel/PDF header. Orders and Invoice value refuse to run
+  without it (400 / the UI asks for it).
+- **Orders / Invoice value**: Goods (USD), Cost (LKR) = Σ `invoice_items.supplier_price_lkr × qty` (the batch cost
+  snapshot at invoice creation, §7.1), Revenue (LKR) = goods USD × rate, Profit, Margin %, Lines without cost (counted at
+  zero cost and flagged "profit overstated"). Freight is left out of revenue (no recorded cost). Orders use their live
+  CI (none → "—"); cancelled invoices are listed without cost and left out of the totals.
+- **Drill-down**: clicking an invoiced row opens `InvoiceProfitSheet` (`/api/reports/invoice-profit/[id]`), per line.
+- **Stock receiving**: one row per delivery (GRN, supplier, product, received / drawn / unbatched, For = legacy order
+  or General, Used for = PIs its batches were packed for, cost); same rows and date rule as the Stock Receiving page.
+- **Inventory**: stock = batch stock + unbatched; value at actual cost = batch stock × batch cost + unbatched × its
+  delivery's cost; units without a cost are counted and left out of the value.
 
 ---
 
@@ -1478,7 +1499,6 @@ interface PaginatedResponse<T> {
 |---------|--------|
 | Mobile app | Skip for now |
 | Custom roles | Undecided |
-| Revenue tracking | Not needed |
 | Quotation expiry | Not needed |
 | Offline mode | Not needed for web |
 | Email integration | Later phase |

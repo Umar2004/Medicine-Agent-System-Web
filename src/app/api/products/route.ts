@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, ilike, or, type AnyColumn, type SQLWrapper } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, or, sql, type AnyColumn, type SQLWrapper } from "drizzle-orm";
 import { db, manufacturers, products } from "@/db";
 import { handler, likePattern, ok, paginated, parseBody, parsePagination } from "@/lib/api";
 import { auditLog } from "@/lib/audit";
@@ -12,6 +12,7 @@ import {
   findProduct,
   PRODUCT_READ_ROUTES,
   productListColumns,
+  productStockSql,
 } from "@/lib/products";
 import { getRequestMeta } from "@/lib/request-meta";
 import { emptyToNull, PRODUCT_SORT_FIELDS, productSchema, type ProductSortField } from "@/lib/validations";
@@ -41,6 +42,11 @@ export const GET = handler(async (req) => {
 
   const where = and(
     eq(products.isDeleted, false),
+    // Dashboard "Low stock products" (Phase 8): same rule as the KPI — product stock (§7.9) below its threshold.
+    // Fully qualified: in a single-table select Drizzle leaves columns unqualified, which a subquery would misread.
+    params.get("lowStock") === "1"
+      ? sql`${productStockSql(sql`"app"."products"."id"`)} < "app"."products"."low_stock_threshold"`
+      : undefined,
     search
       ? or(
           ilike(products.brandName, likePattern(search)),

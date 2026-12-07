@@ -9,6 +9,10 @@ import {
   Clock,
   FilePlus2,
   FileText,
+  PackageCheck,
+  PackageOpen,
+  PackageX,
+  ReceiptText,
   TrendingDown,
   TrendingUp,
   type LucideIcon,
@@ -38,7 +42,16 @@ interface DashboardData {
     /** PIs sent to / negotiating with the customer. */
     awaitingConfirmation: number;
     awaitingBatches: number;
+    /** Confirmed, some product ordered > stock on hand (Phase 8). */
+    waitingForStock: number;
+    /** Confirmed, enough stock for every product. */
+    readyToPack: number;
+    /** Packed (batch_assigned), not invoiced yet. */
     readyToInvoice: number;
+    /** Received units not yet turned into batches. */
+    unbatchedStock: number;
+    /** Deliveries with no cost; null without manage_cost_prices. */
+    deliveriesWithoutCost: number | null;
     lowStock: number;
     nearExpiry: number;
     expiredWithStock: number;
@@ -212,26 +225,57 @@ export function DashboardView() {
               tone={d.kpis.awaitingConfirmation > 0 ? "warning" : "default"}
               href={canSee("/orders") ? "/orders" : undefined}
             />
+            {/* Packing pipeline (Phase 8): confirmed = waiting for stock + ready to pack; then packed, not invoiced. */}
             <StatTile
-              label="Awaiting packing"
-              value={String(d.kpis.awaitingBatches)}
-              icon={Boxes}
-              href={canSee("/packing") ? "/packing" : canSee("/orders") ? "/orders" : undefined}
-              note={`${d.kpis.readyToInvoice} ready to invoice`}
+              label="Confirmed — waiting for stock"
+              value={String(d.kpis.waitingForStock)}
+              icon={PackageX}
+              tone={d.kpis.waitingForStock > 0 ? "warning" : "default"}
+              href={canSee("/packing") ? "/packing?state=to_pack&stock=short" : undefined}
+              note="ordered more than on hand"
             />
+            <StatTile
+              label="Ready to pack"
+              value={String(d.kpis.readyToPack)}
+              icon={Boxes}
+              href={canSee("/packing") ? "/packing?state=to_pack&stock=ready" : undefined}
+              note="confirmed, stock on hand"
+            />
+            <StatTile
+              label="Packed — not invoiced yet"
+              value={String(d.kpis.readyToInvoice)}
+              icon={PackageCheck}
+              href={canSee("/packing") ? "/packing?state=packed" : undefined}
+            />
+            <StatTile
+              label="Unbatched stock"
+              value={formatValue(d.kpis.unbatchedStock, "number")}
+              icon={PackageOpen}
+              href={canSee("/stock-receipts") ? "/stock-receipts?unbatched=1" : undefined}
+              note="units received, not yet batched"
+            />
+            {d.kpis.deliveriesWithoutCost !== null && (
+              <StatTile
+                label="Deliveries without cost"
+                value={String(d.kpis.deliveriesWithoutCost)}
+                icon={ReceiptText}
+                tone={d.kpis.deliveriesWithoutCost > 0 ? "warning" : "default"}
+                href={canSee("/stock-receipts") ? "/stock-receipts?costMissing=1" : undefined}
+              />
+            )}
             <StatTile
               label="Low stock products"
               value={String(d.kpis.lowStock)}
               icon={AlertTriangle}
               tone={d.kpis.lowStock > 0 ? "warning" : "default"}
-              href={canSee("/products") ? "/products" : undefined}
+              href={canSee("/products") ? "/products?lowStock=1" : undefined}
             />
             <StatTile
               label="Batches near expiry"
               value={String(d.kpis.nearExpiry)}
               icon={CalendarClock}
               tone={d.kpis.expiredWithStock > 0 ? "danger" : d.kpis.nearExpiry > 0 ? "warning" : "default"}
-              href={canSee("/batches") ? "/batches" : undefined}
+              href={canSee("/batches") ? "/batches?status=near_expiry" : undefined}
               note={d.kpis.expiredWithStock > 0 ? `${d.kpis.expiredWithStock} expired with stock` : "within 6 months"}
             />
           </div>

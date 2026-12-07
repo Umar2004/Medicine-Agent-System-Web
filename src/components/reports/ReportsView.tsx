@@ -2,8 +2,10 @@
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileSpreadsheet, FileText, Loader2, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { EChart, formatValue, type ValueKind } from "@/components/charts/EChart";
+import { InvoiceProfitSheet } from "@/components/reports/InvoiceProfitSheet";
+import { EntityCombobox } from "@/components/shared/EntityCombobox";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -15,20 +17,30 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useSession } from "@/hooks/use-auth";
 import { useCompany } from "@/hooks/use-company";
+import { useDebounce } from "@/hooks/use-debounce";
 import { usePermissions } from "@/hooks/use-permissions";
 import { showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import type { Product, SupplierOption } from "@/types/entities";
 
+/** `profit`: cost / revenue / profit / margin columns — need the USD → LKR rate (Phase 8). `shared`: warehouse-wide. */
 const TYPES = [
-  { id: "inventory", label: "Inventory", dated: false },
-  { id: "expiry", label: "Expiry", dated: false },
-  { id: "orders", label: "Orders & sales", dated: true },
-  { id: "customers", label: "Customers", dated: true },
-  { id: "manufacturers", label: "Manufacturers", dated: true },
-  { id: "invoice-value", label: "Invoice value", dated: true },
+  { id: "inventory", label: "Inventory", dated: false, profit: false, shared: true },
+  { id: "expiry", label: "Expiry", dated: false, profit: false, shared: true },
+  { id: "receiving", label: "Stock receiving", dated: true, profit: false, shared: true },
+  { id: "orders", label: "Orders & sales", dated: true, profit: true, shared: false },
+  { id: "customers", label: "Customers", dated: true, profit: false, shared: false },
+  { id: "manufacturers", label: "Manufacturers", dated: true, profit: false, shared: false },
+  { id: "invoice-value", label: "Invoice value", dated: true, profit: true, shared: false },
 ] as const;
+
+/** A rate the API accepts: a positive number up to 100,000. */
+const validRate = (v: string) => {
+  const n = Number(v);
+  return v.trim() !== "" && Number.isFinite(n) && n > 0 && n <= 100_000;
+};
 type ReportType = (typeof TYPES)[number]["id"];
 
 interface ReportResult {
@@ -66,20 +78,52 @@ export function ReportsView() {
   const [months, setMonths] = useState("6");
   const [allMine, setAllMine] = useState(false);
   const [exporting, setExporting] = useState<"xlsx" | "pdf" | null>(null);
+  // USD → LKR rate for the profit columns: typed here, sent with each request, never stored.
+  const [rateInput, setRateInput] = useState("");
+  const rate = useDebounce(rateInput.trim(), 400);
+  const [supplierId, setSupplierId] = useState("");
+  const [productId, setProductId] = useState("");
+  const [drillInvoice, setDrillInvoice] = useState<string | null>(null);
 
   const meta = TYPES.find((t) => t.id === type)!;
+  const rateMissing = meta.profit && !validRate(rate);
+  const scopeParams: Record<string, string> = isAdmin && allMine && !meta.shared ? { scope: "all" } : {};
   const params = {
     ...(meta.dated ? { dateFrom, dateTo } : {}),
     ...(type === "expiry" ? { months } : {}),
-    ...(isAdmin && allMine ? { scope: "all" } : {}),
+    ...(meta.profit ? { usdLkrRate: rate } : {}),
+    ...(type === "receiving" ? { supplierId, productId } : {}),
+    ...scopeParams,
   };
 
   const query = useQuery({
     queryKey: ["reports", type, companyId, params],
     queryFn: () => api.get<ReportResult>(`/api/reports/${type}`, params),
-    enabled: can("view_reports"),
+    enabled: can("view_reports") && !rateMissing,
     placeholderData: keepPreviousData,
   });
+
+  const receiving = type === "receiving" && can("view_reports");
+  const products = useQuery({
+    queryKey: ["products", "options"],
+    queryFn: () => api.list<Product>("/api/products", { pageSize: 200, sortBy: "brandName" }),
+    staleTime: 60_000,
+    enabled: receiving,
+  });
+  const suppliers = useQuery({
+    queryKey: ["suppliers", "options"],
+    queryFn: () => api.get<SupplierOption[]>("/api/suppliers/options"),
+    staleTime: 60_000,
+    enabled: receiving,
+  });
+  const productOptions = useMemo(
+    () => (products.data?.data ?? []).map((p) => ({ value: p.id, label: p.brandName, hint: p.productNumber })),
+    [products.data],
+  );
+  const supplierOptions = useMemo(
+    () => (suppliers.data ?? []).map((s) => ({ value: s.id, label: s.name, hint: s.supplierNumber })),
+    [suppliers.data],
+  );
 
   async function exportAs(format: "xlsx" | "pdf") {
     setExporting(format);
@@ -103,13 +147,15 @@ export function ReportsView() {
     );
   }
 
-  const r = query.data;
+  // A previous report kept on screen while the rate is missing would show stale profit — hide it.
+  const r = rateMissing || query.data?.type !== type ? undefined : query.data;
+  const canDrill = !!r && meta.profit;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Reports"
-        description="Filter, chart and export. Results are cached for 5 minutes — use refresh for live numbers."
+        description="Filter, chart and export. Results are cached for 5 minutes — use refresh for live numbers. Cost and profit are internal and shown only here."
         action={
           <>
             <Button variant="outline" disabled={!r || !!exporting} onClick={() => void exportAs("xlsx")}>
@@ -175,7 +221,52 @@ export function ReportsView() {
             </Select>
           </div>
         )}
-        {isAdmin && meta.dated && (
+        {type === "receiving" && (
+          <>
+            <div className="w-56 space-y-1">
+              <Label className="text-xs text-text-secondary">Supplier</Label>
+              <EntityCombobox
+                value={supplierId}
+                onChange={setSupplierId}
+                options={supplierOptions}
+                placeholder="All suppliers"
+                searchPlaceholder="Search suppliers…"
+                noneLabel="All suppliers"
+              />
+            </div>
+            <div className="w-56 space-y-1">
+              <Label className="text-xs text-text-secondary">Product</Label>
+              <EntityCombobox
+                value={productId}
+                onChange={setProductId}
+                options={productOptions}
+                placeholder="All products"
+                searchPlaceholder="Search products…"
+                noneLabel="All products"
+              />
+            </div>
+          </>
+        )}
+        {meta.profit && (
+          <div className="space-y-1">
+            <Label htmlFor="r-rate" className="text-xs text-text-secondary">
+              USD → LKR rate <span className="text-destructive">*</span>
+            </Label>
+            <Input
+              id="r-rate"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="0.01"
+              placeholder="e.g. 299.50"
+              className="h-9 w-36 font-mono"
+              value={rateInput}
+              aria-invalid={(rateInput.trim() !== "" && !validRate(rateInput)) || undefined}
+              onChange={(e) => setRateInput(e.target.value)}
+            />
+          </div>
+        )}
+        {isAdmin && meta.dated && !meta.shared && (
           <div className="flex h-9 items-center gap-2">
             <Switch id="r-all" checked={allMine} onCheckedChange={setAllMine} />
             <Label htmlFor="r-all" className="text-sm">
@@ -187,7 +278,7 @@ export function ReportsView() {
           variant="ghost"
           size="sm"
           className="h-9"
-          disabled={query.isFetching}
+          disabled={query.isFetching || rateMissing}
           onClick={async () => {
             const data = await api.get<ReportResult>(`/api/reports/${type}`, { ...params, refresh: 1 });
             queryClient.setQueryData(["reports", type, companyId, params], data);
@@ -203,7 +294,12 @@ export function ReportsView() {
         )}
       </div>
 
-      {query.isError ? (
+      {rateMissing ? (
+        <div className="rounded-lg border bg-card p-8 text-center text-sm text-text-secondary">
+          Enter the <span className="font-medium text-foreground">USD → LKR rate</span> above to run this report. It is
+          used for revenue, profit and margin in LKR, printed on the export, and not saved.
+        </div>
+      ) : query.isError ? (
         <ErrorState error={query.error} />
       ) : !r ? (
         <Skeleton className="h-96 w-full" />
@@ -214,7 +310,14 @@ export function ReportsView() {
               <Card key={s.label} className="gap-1 py-4">
                 <CardContent className="px-4">
                   <div className="text-xs font-medium text-text-secondary">{s.label}</div>
-                  <div className="mt-1 font-mono text-2xl font-semibold tracking-tight">{display(s.value, s.kind)}</div>
+                  <div
+                    className={cn(
+                      "mt-1 font-semibold tracking-tight",
+                      s.kind === "text" ? "text-base" : "font-mono text-2xl",
+                    )}
+                  >
+                    {display(s.value, s.kind)}
+                  </div>
                 </CardContent>
               </Card>
             ))}
@@ -235,6 +338,7 @@ export function ReportsView() {
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle className="text-base">{r.title}</CardTitle>
               <span className="text-xs text-text-muted">
+                {canDrill && "Click an invoiced row for its cost & profit per line · "}
                 {r.rows.length.toLocaleString()} row{r.rows.length === 1 ? "" : "s"}
                 {r.rows.length > MAX_ROWS && ` · showing first ${MAX_ROWS} — export for all`}
               </span>
@@ -251,8 +355,17 @@ export function ReportsView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {r.rows.slice(0, MAX_ROWS).map((row, i) => (
-                    <tr key={i} className="border-b last:border-0 hover:bg-muted/50">
+                  {r.rows.slice(0, MAX_ROWS).map((row, i) => {
+                    const drill = canDrill && typeof row.invoiceId === "string" ? row.invoiceId : null;
+                    return (
+                    <tr
+                      key={i}
+                      className={cn("border-b last:border-0 hover:bg-muted/50", drill && "cursor-pointer")}
+                      onClick={drill ? () => setDrillInvoice(drill) : undefined}
+                      onKeyDown={drill ? (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setDrillInvoice(drill)) : undefined}
+                      tabIndex={drill ? 0 : undefined}
+                      title={drill ? "Show cost & profit per line" : undefined}
+                    >
                       {r.columns.map((c) => (
                         <td
                           key={c.key}
@@ -265,7 +378,8 @@ export function ReportsView() {
                         </td>
                       ))}
                     </tr>
-                  ))}
+                    );
+                  })}
                   {r.rows.length === 0 && (
                     <tr>
                       <td colSpan={r.columns.length} className="py-10 text-center text-text-secondary">
@@ -279,6 +393,13 @@ export function ReportsView() {
           </Card>
         </div>
       )}
+
+      <InvoiceProfitSheet
+        invoiceId={drillInvoice}
+        rate={rate}
+        scopeParams={scopeParams}
+        onClose={() => setDrillInvoice(null)}
+      />
     </div>
   );
 }

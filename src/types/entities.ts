@@ -717,6 +717,8 @@ export interface PackingOrderSummary {
   invoiceId: string | null;
   invoiceNumber: string | null;
   invoiceStatus: InvoiceStatus | null;
+  /** Confirmed and some product is short of stock (Phase 8). */
+  stockShort: boolean;
   updatedAt: string;
 }
 

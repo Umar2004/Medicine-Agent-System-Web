@@ -27,7 +27,16 @@ const muted = <span className="text-text-muted">—</span>;
 const time = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 /** The warehouse book: every delivery (GRN), newest first. Shared across companies. */
-export function StockReceiptsTable({ initialProductId = "" }: { initialProductId?: string }) {
+/** Initial filters from the URL: `?productId=`, and `?unbatched=1` / `?costMissing=1` from the dashboard (Phase 8). */
+export function StockReceiptsTable({
+  initialProductId = "",
+  initialUnbatched = false,
+  initialCostMissing = false,
+}: {
+  initialProductId?: string;
+  initialUnbatched?: boolean;
+  initialCostMissing?: boolean;
+}) {
   const router = useRouter();
   const { can } = usePermissions();
   const canReceive = can("receive_stock");
@@ -38,8 +47,8 @@ export function StockReceiptsTable({ initialProductId = "" }: { initialProductId
   const [supplierId, setSupplierId] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [unbatched, setUnbatched] = useState(false);
-  const [costMissing, setCostMissing] = useState(false);
+  const [unbatched, setUnbatched] = useState(initialUnbatched);
+  const [costMissing, setCostMissing] = useState(initialCostMissing);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
 

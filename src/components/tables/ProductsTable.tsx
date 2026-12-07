@@ -12,19 +12,23 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { SearchInput } from "@/components/shared/SearchInput";
 import { StockBadge } from "@/components/shared/StockBadge";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePermissions } from "@/hooks/use-permissions";
 import { confirmDanger, showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
 import type { Product } from "@/types/entities";
 
-export function ProductsTable() {
+/** `initialLowStock`: opened from the dashboard's "Low stock products" (`/products?lowStock=1`, Phase 8). */
+export function ProductsTable({ initialLowStock = false }: { initialLowStock?: boolean }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { can } = usePermissions();
   const canManage = can("manage_products");
 
   const [search, setSearch] = useState("");
+  const [lowStock, setLowStock] = useState(initialLowStock);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [sorting, setSorting] = useState<SortingState>([{ id: "productNumber", desc: false }]);
@@ -33,7 +37,7 @@ export function ProductsTable() {
 
   const sort = sorting[0];
   const query = useQuery({
-    queryKey: ["products", { search, page, pageSize, sortBy: sort?.id, desc: sort?.desc }],
+    queryKey: ["products", { search, page, pageSize, sortBy: sort?.id, desc: sort?.desc, lowStock }],
     queryFn: () =>
       api.list<Product>("/api/products", {
         search,
@@ -41,6 +45,7 @@ export function ProductsTable() {
         pageSize,
         sortBy: sort?.id,
         sortDir: sort?.desc ? "desc" : "asc",
+        lowStock: lowStock ? 1 : "",
       }),
     placeholderData: keepPreviousData,
   });
@@ -180,7 +185,22 @@ export function ProductsTable() {
         }
       />
 
-      <SearchInput onSearch={handleSearch} placeholder="Search brand, generic name or number…" />
+      <div className="flex flex-wrap items-center gap-4">
+        <SearchInput onSearch={handleSearch} placeholder="Search brand, generic name or number…" />
+        <div className="flex items-center gap-2">
+          <Switch
+            id="low-stock-only"
+            checked={lowStock}
+            onCheckedChange={(v) => {
+              setLowStock(v);
+              setPage(1);
+            }}
+          />
+          <Label htmlFor="low-stock-only" className="text-sm font-normal">
+            Low stock only
+          </Label>
+        </div>
+      </div>
 
       {query.isError ? (
         <div className="rounded-lg border bg-card p-8 text-center text-sm text-destructive">

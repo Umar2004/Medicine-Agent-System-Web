@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { productStockSql } from "@/lib/products";
+import { orderShortOfStockSql, productStockSql } from "@/lib/products";
 import { handler, ok } from "@/lib/api";
 import { requireAuth } from "@/lib/auth";
 import { BUSINESS_TIMEZONE, NEAR_EXPIRY_MONTHS } from "@/lib/constants";
@@ -25,6 +25,8 @@ export const GET = handler(async (req) => {
   const user = await requireAuth(req);
   const [scope, keys] = await Promise.all([resolveReportScope(req, user), getPermissionKeys(user.role)]);
   const showSales = user.role === "owner" || keys.has("view_reports") || keys.has("manage_invoices");
+  // "Deliveries without cost" links to the Stock Receiving "Cost missing" filter, which needs manage_cost_prices.
+  const showCostMissing = user.role === "owner" || keys.has("manage_cost_prices");
 
   const inScope = (col: SQL): SQL =>
     scope.companyIds === null
@@ -74,6 +76,8 @@ export const GET = handler(async (req) => {
                   and ${local(sql`q.created_at`)} = ${TODAY}) as today_quotations,
              count(*) filter (where o.status in ('sent', 'negotiating'))::int as awaiting_confirmation,
              count(*) filter (where o.status = 'confirmed')::int as awaiting_batches,
+             -- Phase 8: same "short" rule as the PI page's "Stock for this order" card (ordered > stock on hand).
+             count(*) filter (where o.status = 'confirmed' and ${orderShortOfStockSql(sql`o.id`)})::int as waiting_for_stock,
              count(*) filter (where o.status = 'batch_assigned')::int as ready_to_invoice
       from app.orders o where o.is_deleted = false and ${inScope(sql`o.company_id`)}`),
     rowsOf(sql`
@@ -84,7 +88,9 @@ export const GET = handler(async (req) => {
            and ${EXP_DATE} >= date_trunc('month', ${TODAY})
            and ${EXP_DATE} < date_trunc('month', ${TODAY}) + make_interval(months => ${NEAR_EXPIRY_MONTHS})) as near_expiry,
         (select count(*)::int from app.product_batches b where b.is_deleted = false and b.stock_quantity > 0
-           and ${EXP_DATE} < date_trunc('month', ${TODAY})) as expired_with_stock`),
+           and ${EXP_DATE} < date_trunc('month', ${TODAY})) as expired_with_stock,
+        (select coalesce(sum(r.quantity_remaining), 0)::int from app.stock_receipts r where r.is_deleted = false) as unbatched_stock,
+        (select count(*)::int from app.stock_receipts r where r.is_deleted = false and r.cost_price_lkr is null) as deliveries_without_cost`),
     rowsOf(sql`
       select * from (
         select p.id, p.brand_name, p.low_stock_threshold as threshold, ${productStockSql(sql`p.id`)} as stock
@@ -116,7 +122,12 @@ export const GET = handler(async (req) => {
       todayQuotations: n(orderKpis?.today_quotations),
       awaitingConfirmation: n(orderKpis?.awaiting_confirmation),
       awaitingBatches: n(orderKpis?.awaiting_batches),
+      // Phase 8 packing KPIs: confirmed = waitingForStock + readyToPack; packed = batch_assigned, not invoiced yet.
+      waitingForStock: n(orderKpis?.waiting_for_stock),
+      readyToPack: n(orderKpis?.awaiting_batches) - n(orderKpis?.waiting_for_stock),
       readyToInvoice: n(orderKpis?.ready_to_invoice),
+      unbatchedStock: n(stockKpis?.unbatched_stock),
+      deliveriesWithoutCost: showCostMissing ? n(stockKpis?.deliveries_without_cost) : null,
       lowStock: n(stockKpis?.low_stock),
       nearExpiry: n(stockKpis?.near_expiry),
       expiredWithStock: n(stockKpis?.expired_with_stock),

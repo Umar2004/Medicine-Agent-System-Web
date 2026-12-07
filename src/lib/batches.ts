@@ -49,7 +49,8 @@ export function statusFilter(status: BatchStatus): SQL {
     case "expired":
       return isExpired;
     case "near_expiry":
-      return sql`(not ${isExpired} and ${isNearExpiry})`;
+      // Same as the displayed status (batchStatus) and the dashboard tile: active, in stock, expiring soon.
+      return sql`(not ${isExpired} and ${productBatches.isActive} and ${productBatches.stockQuantity} > 0 and ${isNearExpiry})`;
     case "inactive":
       return sql`(not ${isExpired} and not ${productBatches.isActive})`;
     case "out_of_stock":
