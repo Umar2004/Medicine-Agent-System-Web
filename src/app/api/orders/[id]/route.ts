@@ -2,10 +2,12 @@ import { and, eq } from "drizzle-orm";
 import { db, orderItems, orders, quotations } from "@/db";
 import { errors, handler, ok, parseBody, requireUuid } from "@/lib/api";
 import { auditLog } from "@/lib/audit";
+import { assertTotalCoversAdvances } from "@/lib/advance-payments";
 import { requireAuth } from "@/lib/auth";
 import { requireCompany, resolveCompany } from "@/lib/company-context";
 import { ACTION_TYPES, type OrderStatus } from "@/lib/constants";
 import { createRevisionSnapshot, summarizeItemChanges } from "@/lib/documents";
+import { orderTotals, piTotalCents } from "@/lib/money";
 import {
   assertOrderRefs,
   getOrderDetail,
@@ -65,11 +67,22 @@ export const PUT = handler<Params>(async (req, { params }) => {
     const oldItems = await tx.select().from(orderItems).where(eq(orderItems.orderId, id));
     const items = input.items;
     const revisionNumber = next.newRevision ? order.revisionNumber + 1 : order.revisionNumber;
+    const header = orderHeaderValues(input);
+
+    // Phase 9a follow-up 2: the new printed total (also with freight switched OFF) may not go below the advances.
+    await assertTotalCoversAdvances(
+      tx,
+      id,
+      piTotalCents(
+        { showFreight: input.showFreight ?? order.showFreight, totalCnf: header.totalCnf },
+        orderTotals(items, 0).itemsTotalCents,
+      ),
+    );
 
     const voidConfirmation = order.status === "confirmed" ? { approvedBy: null, approvedAt: null } : {};
     await tx
       .update(orders)
-      .set({ ...orderHeaderValues(input), ...voidConfirmation, status: next.status, revisionNumber, updatedAt: new Date() })
+      .set({ ...header, ...voidConfirmation, status: next.status, revisionNumber, updatedAt: new Date() })
       .where(eq(orders.id, id));
     await tx.delete(orderItems).where(eq(orderItems.orderId, id));
     await insertOrderItems(tx, id, items);

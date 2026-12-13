@@ -108,8 +108,8 @@ medicine-agent/
 │   │   │   ├── audit-log/
 │   │   │   ├── users/
 │   │   │   ├── roles/
-│   │   │   ├── companies/
-│   │   │   └── settings/
+│   │   │   ├── companies/             # owner: company details, logo, company stamps (CompanyFormSheet)
+│   │   │   └── settings/              # the user's own e-signatures
 │   │   │
 │   │   └── api/                       # Route Handlers
 │   │       ├── auth/
@@ -397,8 +397,9 @@ CREATE TABLE company_stamps (                  -- Phase 9a: company stamp (addre
   uploaded_by       UUID REFERENCES users(id),
   created_at        TIMESTAMPTZ DEFAULT NOW(),
   is_deleted        BOOLEAN DEFAULT FALSE
-  -- Belongs to the COMPANY (unlike signatures): every user of the company may pick it. Upload / delete: owner and
-  -- admin only. Soft-deleted stamps leave the picker but still print where already used.
+  -- Belongs to the COMPANY (unlike signatures): every user of the company may pick it. Managed in the company form on
+  -- the Companies page (CompanyStampsManager, follow-up 2): owner (any company) / admin (assigned companies) only.
+  -- Soft-deleted stamps leave the picker but still print where already used.
 );
 
 -- ===================== SHARED ENTITIES =====================
@@ -666,8 +667,9 @@ CREATE TABLE order_advance_payments (          -- Phase 9a: money paid in advanc
   created_by            UUID REFERENCES users(id),
   created_at            TIMESTAMPTZ DEFAULT NOW(),
   is_deleted            BOOLEAN DEFAULT FALSE
-  -- Σ advances ≤ total_cnf (checked under the order lock). Any status except cancelled, also after the CI; no revision.
-  -- A revision below Σ advances is allowed (warning on the PI page). Printed on the PI PDF only.
+  -- Σ advances ≤ the PI total as printed (piTotalCents: total C&F with freight on, goods total with it off), checked
+  -- under the order lock. Any status except cancelled, also after the CI; no revision. Follow-up 2: a PI edit / revision
+  -- (incl. switching freight OFF) that would put the total below Σ advances is refused (409). Printed on the PI PDF only.
 );
 
 -- ===================== REVISIONS =====================
@@ -913,7 +915,7 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
   Receive-stock sheet (`POST /api/suppliers` accepts `manage_suppliers` **or** `receive_stock`). Reading receipts needs
   one of the `/stock-receipts`, `/products` or `/orders` modules. Receipts are not linked to orders (an old row's
   link is shown only to users with access to that order's company).
-- **Actions without a dedicated key:** companies & roles = owner only; signatures = any user (own signatures only); company stamps = pick: any user of the company, upload / delete: owner or admin (Phase 9a); advance payments on a PI = `manage_proforma_invoices` or `manage_orders` (Phase 9a); supplier price comparison = `manage_suppliers` or `view_reports`
+- **Actions without a dedicated key:** companies & roles = owner only; signatures = any user (own signatures only); company stamps = pick: any user of the company, upload / delete: owner (any company) or admin (assigned companies), in Companies → edit company (Phase 9a); advance payments on a PI = `manage_proforma_invoices` or `manage_orders` (Phase 9a); supplier price comparison = `manage_suppliers` or `view_reports`
 
 **2. Dashboard Module Permissions** (DB via `role_permissions` junction table):
 - Controls sidebar visibility per role
@@ -1343,7 +1345,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET | `/api/orders/next-number?customerId=` | Preview of the next PI number |
 | GET | `/api/orders/last-sale-price` | Last price for customer+product |
 | GET | `/api/orders/[id]/stock` | Per product: ordered on this PI vs stock on hand (unbatched + batches) — "Stock for this order" card on confirmed PIs |
-| GET/POST | `/api/orders/[id]/advance-payments` | Phase 9a: list (+ `advanceTotalUsd`, `balancePayableUsd`) / add `{ amountUsd, receivedOn, reference?, note? }` — `manage_proforma_invoices` or `manage_orders`; any status but cancelled; no revision; Σ ≤ PI total ("Advance payments can't be more than the PI total (US$ x)"); audited `AdvancePaymentAdded` |
+| GET/POST | `/api/orders/[id]/advance-payments` | Phase 9a: list (+ `advanceTotalUsd`, `balancePayableUsd`) / add `{ amountUsd, receivedOn, reference?, note? }` — `manage_proforma_invoices` or `manage_orders`; any status but cancelled; no revision; Σ ≤ the PI total as printed (`piTotalCents`: C&F with freight on, goods with it off) — "Can't be more than the balance payable (US$x)." / "This PI is fully paid in advance."; detail carries `piTotalUsd`; audited `AdvancePaymentAdded`. `PUT /api/orders/[id]` refuses (409) a new total below Σ advances: "This PI has US$x in advance payments. Remove advances first or keep the total at least US$x." |
 | DELETE | `/api/orders/[id]/advance-payments/[paymentId]` | Soft delete; audited `AdvancePaymentRemoved` |
 
 ### Revisions (COMPANY-SCOPED via the parent document)
@@ -1417,9 +1419,14 @@ Removed in Phase 9b: `/api/reports/manufacturers` (→ 404), `/api/reports/invoi
 ### Company stamps (COMPANY-SCOPED) — Phase 9a
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/stamps` | The company's stamps (not deleted) — any user of the company |
-| POST | `/api/stamps/upload` | Upload PNG/JPG ≤ 1 MB to `stamps/{companyId}/…` — owner / admin only (else 403 + `PermissionDenied`); audited `StampUploaded` |
-| DELETE | `/api/stamps/[id]` | Soft delete — owner / admin only; audited `StampDeleted`; still prints where already used |
+| GET | `/api/stamps?companyId=` | A company's stamps (not deleted). `companyId` = the company being edited (Companies page; access checked), omitted = the selected company (document pickers) — any user with access to it |
+| POST | `/api/stamps/upload?companyId=` | Upload PNG/JPG ≤ 1 MB to `stamps/{companyId}/…`. `companyId` **required** (the company being edited, never the top-bar company); owner: any company, admin: assigned companies only, others 403 — denials audited `PermissionDenied`; audited `StampUploaded` |
+| DELETE | `/api/stamps/[id]?companyId=` | Soft delete — same `companyId` rule (a stamp of another company → 404); audited `StampDeleted`; still prints where already used |
+
+Stamps are managed only in the company form (Companies → edit company → "Company stamp", `CompanyStampsManager`) since
+follow-up 2; Settings keeps only the user's own e-signatures. `StampPicker` (PI / CI / packing list) only picks — with
+none it says "No company stamp yet — an owner or admin can add one in Companies → edit company". Note: the Companies
+page is owner-only (`OWNER_ONLY_ROUTES`), so in the UI only the owner reaches it; the API allows admins for their companies.
 
 ---
 

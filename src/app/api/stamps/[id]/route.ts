@@ -3,24 +3,19 @@ import { companyStamps, db } from "@/db";
 import { errors, handler, ok, requireUuid } from "@/lib/api";
 import { auditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
-import { requireCompany } from "@/lib/company-context";
 import { ACTION_TYPES } from "@/lib/constants";
 import { getRequestMeta } from "@/lib/request-meta";
-import { canManageStamps } from "@/lib/stamps";
+import { stampManageCompany } from "@/lib/stamps";
 
 /**
- * Soft delete (owner / admin only). The stamp leaves the picker, but documents that already carry it keep printing it
+ * Soft delete (owner / admin only; `?companyId=` = the company being edited, required — follow-up 2). The stamp leaves the picker, but documents that already carry it keep printing it
  * (the PDF loader does not filter deleted stamps), as with signatures.
  */
 export const DELETE = handler<{ id: string }>(async (req, { params }) => {
   const id = requireUuid((await params).id, "Stamp");
   const user = await requireAuth(req);
   const meta = getRequestMeta(req);
-  const companyId = await requireCompany(req, user);
-  if (!canManageStamps(user.role)) {
-    auditLog({ user, companyId, actionType: ACTION_TYPES.PERMISSION_DENIED, entityName: "Company stamp (delete)", entityId: id, meta });
-    throw errors.forbidden("Only an owner or admin can delete the company stamp.");
-  }
+  const companyId = await stampManageCompany(req, user, meta, "delete", id);
 
   const [stamp] = await db
     .select({ id: companyStamps.id, label: companyStamps.label })

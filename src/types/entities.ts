@@ -470,7 +470,9 @@ export interface OrderDetail {
   /** Phase 9a: advance payments (PI PDF only). */
   advancePayments: AdvancePayment[];
   advanceTotalUsd: number;
-  /** total_cnf − advances (negative if a revision lowered the total below them). */
+  /** The PI total as printed: total C&F with freight on, goods total with it off. */
+  piTotalUsd: number;
+  /** piTotalUsd − advances (≥ 0: advances can't exceed it, edits can't go below them). */
   balancePayableUsd: number;
   rejectionReason: string | null;
   rejectedAt: string | null;

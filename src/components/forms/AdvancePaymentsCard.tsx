@@ -2,8 +2,8 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Banknote, Plus, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Banknote, CheckCircle2, Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import type { z } from "zod";
@@ -16,7 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { confirmDanger, showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
 import { formatDate, formatUsd } from "@/lib/format";
-import { advancePaymentSchema } from "@/lib/validations/advance-payments";
+import { advancePaymentFormSchema, type advancePaymentSchema } from "@/lib/validations/advance-payments";
 import type { OrderDetail } from "@/types/entities";
 
 type FormIn = z.input<typeof advancePaymentSchema>;
@@ -34,7 +34,8 @@ export function AdvancePaymentsCard({ order, canEdit }: { order: OrderDetail; ca
   const [open, setOpen] = useState(false);
   const detailKey = ["orders", "detail", order.id];
   const payments = order.advancePayments;
-  const overpaid = order.balancePayableUsd < 0;
+  const balanceCents = Math.round(order.balancePayableUsd * 100);
+  const fullyPaid = balanceCents <= 0;
 
   const onSaved = (updated: OrderDetail, message: string) => {
     queryClient.setQueryData(detailKey, updated);
@@ -68,23 +69,20 @@ export function AdvancePaymentsCard({ order, canEdit }: { order: OrderDetail; ca
           </CardTitle>
           <p className="mt-1 text-xs text-text-muted">Printed on the proforma invoice PDF only — not on the invoice.</p>
         </div>
-        {canEdit && (
-          <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
-            <Plus />
-            Add advance payment
-          </Button>
-        )}
+        {canEdit &&
+          (fullyPaid ? (
+            <span className="flex items-center gap-1.5 text-sm font-medium text-success-text">
+              <CheckCircle2 className="size-4" />
+              Fully paid in advance
+            </span>
+          ) : (
+            <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
+              <Plus />
+              Add advance payment
+            </Button>
+          ))}
       </CardHeader>
       <CardContent className="space-y-3">
-        {overpaid && (
-          <div className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm" role="alert">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning-text" />
-            <span>
-              The PI total is now below the advances received ({formatUsd(order.advanceTotalUsd)}). Check the payments or the
-              revised PI.
-            </span>
-          </div>
-        )}
         {payments.length === 0 ? (
           <p className="text-sm text-text-secondary">No advance received yet.</p>
         ) : (
@@ -132,7 +130,7 @@ export function AdvancePaymentsCard({ order, canEdit }: { order: OrderDetail; ca
         <div className="ml-auto max-w-sm space-y-1 rounded-lg border bg-muted/30 p-4 text-sm">
           <div className="flex justify-between">
             <span>PI total</span>
-            <span className="font-mono">{formatUsd(order.totalCnf)}</span>
+            <span className="font-mono">{formatUsd(order.piTotalUsd)}</span>
           </div>
           <div className="flex justify-between text-destructive">
             <span>Advance received</span>
@@ -144,8 +142,8 @@ export function AdvancePaymentsCard({ order, canEdit }: { order: OrderDetail; ca
           </div>
         </div>
       </CardContent>
-      {canEdit && (
-        <AddAdvanceSheet open={open} onOpenChange={setOpen} isPending={add.isPending} onSave={(v) => add.mutate(v)} remaining={order.balancePayableUsd} />
+      {canEdit && !fullyPaid && (
+        <AddAdvanceSheet open={open} onOpenChange={setOpen} isPending={add.isPending} onSave={(v) => add.mutate(v)} remainingCents={balanceCents} />
       )}
     </Card>
   );
@@ -156,18 +154,22 @@ function AddAdvanceSheet({
   onOpenChange,
   isPending,
   onSave,
-  remaining,
+  remainingCents,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   isPending: boolean;
   onSave: (values: FormOut) => void;
-  remaining: number;
+  /** Balance payable in cents — the most this payment may be (the server checks the same cap). */
+  remainingCents: number;
 }) {
+  const maxLabel = `US${formatUsd(remainingCents / 100)}`;
+  const schema = useMemo(() => advancePaymentFormSchema(remainingCents), [remainingCents]);
   const defaults = (): FormIn => ({ amountUsd: Number.NaN, receivedOn: today(), reference: "", note: "" });
   const { register, handleSubmit, reset, formState } = useForm<FormIn, unknown, FormOut>({
-    resolver: zodResolver(advancePaymentSchema),
+    resolver: zodResolver(schema),
     defaultValues: defaults(),
+    mode: "onChange",
   });
   const { errors } = formState;
   useEffect(() => {
@@ -180,14 +182,30 @@ function AddAdvanceSheet({
       open={open}
       onOpenChange={onOpenChange}
       title="Add advance payment"
-      description={`Recorded on this proforma invoice without a new revision. Balance payable now: ${formatUsd(remaining)}.`}
+      description="Recorded on this proforma invoice without a new revision."
       formId="advance-payment-form"
       onSubmit={handleSubmit(onSave)}
       submitLabel="Save payment"
       isPending={isPending}
+      submitDisabled={!formState.isValid}
     >
-      <FormField label="Amount (USD)" htmlFor="amountUsd" error={errors.amountUsd?.message} required>
-        <Input id="amountUsd" type="number" min={0} step="0.01" className="font-mono" autoFocus {...register("amountUsd", { valueAsNumber: true })} />
+      <FormField
+        label="Amount (USD)"
+        htmlFor="amountUsd"
+        error={errors.amountUsd?.message}
+        hint={`Maximum: ${maxLabel} (balance payable)`}
+        required
+      >
+        <Input
+          id="amountUsd"
+          type="number"
+          min={0}
+          max={remainingCents / 100}
+          step="0.01"
+          className="font-mono"
+          autoFocus
+          {...register("amountUsd", { valueAsNumber: true })}
+        />
       </FormField>
       <FormField label="Date received" htmlFor="receivedOn" error={errors.receivedOn?.message} required>
         <Input id="receivedOn" type="date" {...register("receivedOn")} />

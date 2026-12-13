@@ -159,8 +159,8 @@ export async function proformaPdf(id: string, companyId: string | null): Promise
         showBankDetails: order.showBankDetails,
         showOtherDetails: order.showOtherDetails,
         airFreight: order.airFreight,
-        totalCnf: order.totalCnf,
-        amountInWords: usdAmountInWords(toCents(order.totalCnf)),
+        totalCnf: order.piTotalUsd, // piTotalCents: = total_cnf (C&F with freight on, goods with it off)
+        amountInWords: usdAmountInWords(toCents(order.piTotalUsd)),
         cnfDestination: order.cnfDestination,
         paymentTerms: order.paymentTerms,
         marks: order.marks,

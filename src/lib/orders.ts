@@ -27,7 +27,7 @@ import {
   getBankSummary,
   userNames,
 } from "@/lib/documents";
-import { centsToDecimal, lineTotalCents, toCents } from "@/lib/money";
+import { centsToDecimal, lineTotalCents, piTotalCents, toCents } from "@/lib/money";
 import { lastQuotedPrice } from "@/lib/quotations";
 import { stampSummary } from "@/lib/stamps";
 import { emptyToNull, type DocumentInput } from "@/lib/validations";
@@ -183,6 +183,7 @@ export async function getOrderDetail(id: string, companyId: string | null) {
     getAdvancePayments(id),
   ]);
   const advanceTotalCents = advancePayments.reduce((sum, p) => sum + toCents(p.amountUsd), 0);
+  const printedTotalCents = piTotalCents(order, items.reduce((sum, i) => sum + toCents(i.totalUsd), 0));
 
   return {
     id: order.id,
@@ -241,8 +242,10 @@ export async function getOrderDetail(id: string, companyId: string | null) {
     // ── Advance payments (Phase 9a): printed on the PI PDF only ──
     advancePayments,
     advanceTotalUsd: advanceTotalCents / 100,
-    /** PI total as printed (total_cnf) − advances. Negative only when a revision lowered the total below them. */
-    balancePayableUsd: (toCents(order.totalCnf) - advanceTotalCents) / 100,
+    /** The PI total as printed (piTotalCents: C&F with freight on, goods with it off). */
+    piTotalUsd: printedTotalCents / 100,
+    /** piTotalUsd − advances; never negative since follow-up 2 (edits can't go below the advances). */
+    balancePayableUsd: (printedTotalCents - advanceTotalCents) / 100,
     items,
     invoices: invoiceRows,
     activeInvoice: invoiceRows.find((i) => i.status !== "cancelled") ?? null,

@@ -12,3 +12,15 @@ export const advancePaymentSchema = z.object({
   note: optionalText(500),
 });
 export type AdvancePaymentInput = z.infer<typeof advancePaymentSchema>;
+
+/**
+ * Add-advance form (follow-up 2): the amount may not exceed the balance payable (`remainingCents`). The server applies
+ * the same cap under the order lock (`addAdvancePayment`).
+ */
+export function advancePaymentFormSchema(remainingCents: number) {
+  const max = `US${new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(remainingCents / 100)}`;
+  return advancePaymentSchema.superRefine((v, ctx) => {
+    if (Math.round(v.amountUsd * 100) > remainingCents)
+      ctx.addIssue({ code: "custom", path: ["amountUsd"], message: `Can't be more than the balance payable (${max})` });
+  });
+}

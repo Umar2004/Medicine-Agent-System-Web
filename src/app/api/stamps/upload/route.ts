@@ -3,23 +3,21 @@ import { companyStamps, db } from "@/db";
 import { errors, handler, ok } from "@/lib/api";
 import { auditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
-import { requireCompany } from "@/lib/company-context";
 import { ACTION_TYPES } from "@/lib/constants";
 import { getRequestMeta } from "@/lib/request-meta";
-import { canManageStamps } from "@/lib/stamps";
+import { stampManageCompany } from "@/lib/stamps";
 import { detectImageType, signedUrl, uploadFile } from "@/lib/supabase-storage";
 
 const MAX_BYTES = 1024 * 1024; // 1 MB — same limit as signatures
 
-/** multipart/form-data: file (PNG/JPG), label. Owner / admin only (Phase 9a). */
+/**
+ * multipart/form-data: file (PNG/JPG), label; `?companyId=` = the company being edited (required). Owner: any
+ * company; admin: companies they are assigned to (Phase 9a follow-up 2).
+ */
 export const POST = handler(async (req) => {
   const user = await requireAuth(req);
   const meta = getRequestMeta(req);
-  const companyId = await requireCompany(req, user);
-  if (!canManageStamps(user.role)) {
-    auditLog({ user, companyId, actionType: ACTION_TYPES.PERMISSION_DENIED, entityName: "Company stamp (upload)", meta });
-    throw errors.forbidden("Only an owner or admin can upload the company stamp.");
-  }
+  const companyId = await stampManageCompany(req, user, meta, "upload");
 
   let form: FormData;
   try {
