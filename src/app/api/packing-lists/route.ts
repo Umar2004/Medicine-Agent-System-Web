@@ -122,7 +122,7 @@ export const POST = handler(async (req) => {
   const input = await parseBody(req, packingListCreateSchema);
   const id = await db.transaction(async (tx) => {
     // The order lock also serialises two users creating a list at once.
-    await lockOrderForPacking(tx, input.orderId, companyId);
+    const order = await lockOrderForPacking(tx, input.orderId, companyId);
     const [existing] = await tx
       .select({ id: packingLists.id })
       .from(packingLists)
@@ -138,7 +138,15 @@ export const POST = handler(async (req) => {
       .limit(1);
     const [row] = await tx
       .insert(packingLists)
-      .values({ orderId: input.orderId, invoiceId: live?.id ?? null, companyId, ...packingHeaderValues(input) })
+      .values({
+        orderId: input.orderId,
+        invoiceId: live?.id ?? null,
+        companyId,
+        ...packingHeaderValues(input),
+        // Phase 9a: start with the PI's e-signature and stamp; after that the list keeps its own.
+        signatureId: order.signatureId,
+        stampId: order.stampId,
+      })
       .returning({ id: packingLists.id });
     await insertPackingItems(tx, row.id, input.items);
     return row.id;

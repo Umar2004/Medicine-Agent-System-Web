@@ -1,4 +1,4 @@
-import { CompanyBrand, docDate, PdfDocument, SignatureBlock, type PdfSignature } from "@/components/pdf/PdfLayout";
+import { CompanyBrand, docDate, PdfDocument, SignatureBlock, type PdfSignature, type PdfStamp } from "@/components/pdf/PdfLayout";
 import type { CompanyProfile } from "@/lib/company-profile";
 
 /**
@@ -17,16 +17,24 @@ export interface PackingListData {
   netWeightKg: number | null;
   cbm: number | null;
   marks: string | null;
-  items: { cartonStart: number | null; cartonEnd: number | null; description: string | null; packingDetails: string | null }[];
-  /** Phase 7d: the live invoice's e-signature, else the PI's; null → line only. */
+  /** In print order. `sharesCarton` = in the same carton(s) as the line above (Phase 9a: no carton no. of its own). */
+  items: { cartonNo: string | null; sharesCarton: boolean; description: string | null; packingDetails: string | null }[];
+  /** Phase 9a: the packing list's own e-signature and stamp (prefilled from the PI); null → not printed. */
   signature: PdfSignature | null;
+  stamp: PdfStamp | null;
 }
 
 const num = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
-function cartons(item: PackingListData["items"][number]) {
-  if (item.cartonStart !== null && item.cartonEnd !== null) return `${item.cartonStart} - ${item.cartonEnd}`;
-  return String(item.cartonStart ?? item.cartonEnd ?? "");
+/** Carton groups (Phase 9a): a carton line and the sub-lines under it share one merged Carton No cell. */
+function cartonGroups(items: PackingListData["items"]) {
+  const groups: { cartonNo: string | null; items: PackingListData["items"] }[] = [];
+  for (const item of items) {
+    const last = groups.at(-1);
+    if (item.sharesCarton && last) last.items.push(item);
+    else groups.push({ cartonNo: item.cartonNo, items: [item] });
+  }
+  return groups;
 }
 
 /**
@@ -61,13 +69,19 @@ export function PackingList({ company, data }: { company: CompanyProfile; data: 
           </tr>
         </thead>
         <tbody>
-          {data.items.map((item, i) => (
-            <tr key={i}>
-              <td className="center nowrap">{cartons(item)}</td>
-              <td>{item.description ?? ""}</td>
-              <td className="nowrap">{item.packingDetails ?? ""}</td>
-            </tr>
-          ))}
+          {cartonGroups(data.items).map((group, g) =>
+            group.items.map((item, i) => (
+              <tr key={`${g}-${i}`}>
+                {i === 0 && (
+                  <td className="center nowrap middle" rowSpan={group.items.length}>
+                    {group.cartonNo ?? ""}
+                  </td>
+                )}
+                <td>{item.description ?? ""}</td>
+                <td className="nowrap">{item.packingDetails ?? ""}</td>
+              </tr>
+            )),
+          )}
         </tbody>
       </table>
 
@@ -89,7 +103,7 @@ export function PackingList({ company, data }: { company: CompanyProfile; data: 
 
       <div className="footer-row">
         <div>{data.date ? docDate(data.date) : ""}</div>
-        <SignatureBlock signature={data.signature} text={`For ${company.name}`} />
+        <SignatureBlock signature={data.signature} stamp={data.stamp} text={`For ${company.name}`} />
       </div>
     </PdfDocument>
   );

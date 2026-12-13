@@ -18,6 +18,7 @@ import { customers } from "./customers";
 import { products } from "./products";
 import { quotations } from "./quotations";
 import { signatures } from "./signatures";
+import { companyStamps } from "./stamps";
 import { users } from "./users";
 
 const money = (name: string) => numeric(name, { precision: 18, scale: 2 });
@@ -67,6 +68,8 @@ export const orders = appSchema.table(
     orderingCountry: text("ordering_country"),
     orderingPhone: text("ordering_phone"),
     signatureId: uuid("signature_id").references(() => signatures.id),
+    /** Phase 9a: company stamp printed left of the signature (PI PDF; copied to the CI at finalize). */
+    stampId: uuid("stamp_id").references(() => companyStamps.id),
     bankDetailId: uuid("bank_detail_id").references(() => companyBankDetails.id, { onDelete: "set null" }),
     rejectionReason: text("rejection_reason"),
     rejectedBy: uuid("rejected_by").references(() => users.id),

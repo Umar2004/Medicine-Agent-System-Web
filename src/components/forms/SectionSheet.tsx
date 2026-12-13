@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import type { z } from "zod";
 import { FormField } from "@/components/forms/FormField";
 import { SignaturePicker } from "@/components/forms/SignaturePicker";
+import { StampPicker } from "@/components/forms/StampPicker";
 import { EntityCombobox } from "@/components/shared/EntityCombobox";
 import { FormSheet } from "@/components/shared/FormSheet";
 import { Input } from "@/components/ui/input";
@@ -19,6 +20,7 @@ import {
   bankSectionSchema,
   otherSectionSchema,
   signatureSectionSchema,
+  stampSectionSchema,
   type DocumentSectionKind,
   type OrderSectionsInput,
 } from "@/lib/validations/sections";
@@ -31,12 +33,14 @@ export interface SectionValuesNow {
   marks: string | null;
   notes: string | null;
   signatureId?: string | null;
+  stampId?: string | null;
 }
 
 export const SECTION_TITLES: Record<DocumentSectionKind, string> = {
   bank: "bank details",
   other: "notes & other details",
   signature: "e-signature",
+  stamp: "company stamp",
 };
 
 /**
@@ -89,6 +93,7 @@ export function SectionSheet<T>({
   if (kind === "bank") return <BankForm {...common} current={current} />;
   if (kind === "other") return <OtherForm {...common} current={current} />;
   if (kind === "signature") return <SignatureForm {...common} current={current} />;
+  if (kind === "stamp") return <StampForm {...common} current={current} />;
   return null;
 }
 
@@ -224,6 +229,39 @@ function SignatureForm({ open, onOpenChange, description, isPending, onSave, cur
         render={({ field }) => <SignaturePicker value={field.value} onChange={(v) => field.onChange(v)} />}
       />
       {formState.errors.signatureId && <p className="text-xs text-destructive">{formState.errors.signatureId.message}</p>}
+    </FormSheet>
+  );
+}
+
+/** Phase 9a: the company stamp, printed left of the signature (carried to the invoice at finalize). */
+function StampForm({ open, onOpenChange, description, isPending, onSave, current }: FormProps) {
+  const defaults = (): z.input<typeof stampSectionSchema> => ({ section: "stamp", stampId: current.stampId ?? "" });
+  const { control, handleSubmit, reset, formState } = useForm<z.input<typeof stampSectionSchema>, unknown, z.output<typeof stampSectionSchema>>({
+    resolver: zodResolver(stampSectionSchema),
+    defaultValues: defaults(),
+  });
+  useEffect(() => {
+    if (open) reset(defaults());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the sheet opens
+  }, [open]);
+
+  return (
+    <FormSheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title={current.stampId ? "Company stamp" : "Add company stamp"}
+      description={`${description} The stamp is printed left of the signature, here and on the invoice.`}
+      formId="section-stamp-form"
+      onSubmit={handleSubmit(onSave)}
+      submitLabel="Save stamp"
+      isPending={isPending}
+    >
+      <Controller
+        control={control}
+        name="stampId"
+        render={({ field }) => <StampPicker value={field.value} onChange={(v) => field.onChange(v)} />}
+      />
+      {formState.errors.stampId && <p className="text-xs text-destructive">{formState.errors.stampId.message}</p>}
     </FormSheet>
   );
 }

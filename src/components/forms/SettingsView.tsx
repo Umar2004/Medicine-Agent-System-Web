@@ -7,6 +7,7 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { FormField } from "@/components/forms/FormField";
 import { SignaturePicker } from "@/components/forms/SignaturePicker";
+import { StampPicker } from "@/components/forms/StampPicker";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -164,6 +165,23 @@ export function SettingsView() {
             <SignaturePicker />
           ) : (
             <p className="text-sm text-text-secondary">Select a company in the top bar to manage your signatures for it.</p>
+          )}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Company stamp</CardTitle>
+          <p className="text-sm text-text-secondary">
+            {companyId ? `For ${currentCompany?.name ?? "this company"}. ` : ""}The address seal printed left of the
+            signature on proforma invoices, invoices and packing lists. Every user of the company can pick it; an owner or
+            admin uploads it.
+          </p>
+        </CardHeader>
+        <CardContent>
+          {companyId ? (
+            <StampPicker />
+          ) : (
+            <p className="text-sm text-text-secondary">Select a company in the top bar to see its stamp.</p>
           )}
         </CardContent>
       </Card>

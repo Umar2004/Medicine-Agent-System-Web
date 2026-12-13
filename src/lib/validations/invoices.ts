@@ -24,6 +24,8 @@ export const invoiceUpdateSchema = z.object({
   notes: optionalText(2000),
   bankDetailId: optionalUuid("Select a valid bank account"),
   signatureId: optionalUuid("Select a valid signature"),
+  /** Phase 9a: company stamp. Left out = keep the current one; "" = no stamp. */
+  stampId: optionalUuid("Select a valid stamp").optional(),
 });
 export type InvoiceUpdateInput = z.infer<typeof invoiceUpdateSchema>;
 

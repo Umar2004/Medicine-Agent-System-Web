@@ -246,6 +246,10 @@ export const ACTION_TYPES = {
   PACKING_LIST_UPDATED: "PackingListUpdated",
   PACKING_LIST_DELETED: "PackingListDeleted",
   SIGNATURE_DELETED: "SignatureDeleted",
+  STAMP_UPLOADED: "StampUploaded", // Phase 9a: company stamp (owner/admin)
+  STAMP_DELETED: "StampDeleted",
+  ADVANCE_PAYMENT_ADDED: "AdvancePaymentAdded", // Phase 9a: advance received against a PI
+  ADVANCE_PAYMENT_REMOVED: "AdvancePaymentRemoved",
   PRODUCT_CREATED: "ProductCreated",
   PRODUCT_UPDATED: "ProductUpdated",
   PRODUCT_DELETED: "ProductDeleted",

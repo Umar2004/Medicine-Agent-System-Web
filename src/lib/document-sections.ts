@@ -2,13 +2,15 @@ import "server-only";
 import { and, eq } from "drizzle-orm";
 import { companyBankDetails, db, signatures } from "@/db";
 import { errors } from "@/lib/api";
+import { assertStampInCompany } from "@/lib/stamps";
 import { emptyToNull, type OrderSectionsInput } from "@/lib/validations";
 
 /** Columns one section update writes (Phase 7c). Shared by quotations and orders (same column names). */
 export type SectionValues =
   | { showBankDetails: true; bankDetailId: string }
   | { showOtherDetails: true; paymentTerms: string; marks: string | null; notes: string | null }
-  | { signatureId: string };
+  | { signatureId: string }
+  | { stampId: string };
 
 /** Audit note on `PI_UPDATED` / `QUOTATION_UPDATED` for a section update. */
 export const SECTIONS_AUDIT_NOTE = "sections updated (no revision)";
@@ -44,6 +46,10 @@ export async function sectionValues(input: OrderSectionsInput, companyId: string
       if (!sig || sig.userId !== userId) throw errors.badRequest("Pick one of your own signatures");
       return { signatureId: input.signatureId };
     }
+    case "stamp":
+      // Phase 9a: a company stamp — any user of the company may pick it.
+      await assertStampInCompany(input.stampId, companyId);
+      return { stampId: input.stampId };
   }
 }
 

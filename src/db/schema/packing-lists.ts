@@ -1,9 +1,12 @@
 import { appSchema } from "./app-schema";
-import { date, index, integer, numeric, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { boolean, check, date, index, integer, numeric, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { companies } from "./companies";
 import { invoices } from "./invoices";
 import { orders } from "./orders";
 import { products } from "./products";
+import { signatures } from "./signatures";
+import { companyStamps } from "./stamps";
 
 /**
  * One packing list per order (Phase 7): filled on the Packing page before the invoice. `invoice_id` = the CI it was
@@ -28,6 +31,9 @@ export const packingLists = appSchema.table(
     cbm: numeric("cbm", { precision: 10, scale: 2 }),
     marks: text("marks"),
     date: date("date"),
+    /** Phase 9a: the packing list's own e-signature / stamp (prefilled from the PI at creation; printed as set). */
+    signatureId: uuid("signature_id").references(() => signatures.id),
+    stampId: uuid("stamp_id").references(() => companyStamps.id),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -45,13 +51,18 @@ export const packingListItems = appSchema.table(
     packingListId: uuid("packing_list_id")
       .notNull()
       .references(() => packingLists.id, { onDelete: "cascade" }),
-    cartonStart: integer("carton_start"),
-    cartonEnd: integer("carton_end"),
+    /** Phase 9a: typed carton number(s), e.g. "1 - 2" or "3". NULL on a sub-line (shares_carton). */
+    cartonNo: text("carton_no"),
+    /** Phase 9a: true = packed in the same carton(s) as the line above (a sub-line of that carton group). */
+    sharesCarton: boolean("shares_carton").notNull().default(false),
     /** The order product picked for the line; NULL = "Other item" (free text). */
     productId: uuid("product_id").references(() => products.id),
     description: text("description"), // printed text (filled from the product, editable)
     packingDetails: text("packing_details"), // free-text formula: "(10X1)X10CTN=100 CTN"
     sortOrder: integer("sort_order").notNull().default(0),
   },
-  (t) => [index("packing_list_items_list_idx").on(t.packingListId)],
+  (t) => [
+    index("packing_list_items_list_idx").on(t.packingListId),
+    check("packing_list_items_sub_line_no_carton", sql`not ${t.sharesCarton} or ${t.cartonNo} is null`),
+  ],
 );

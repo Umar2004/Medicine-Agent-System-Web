@@ -37,16 +37,22 @@ table.items tr { page-break-inside: avoid; }
 table.items thead { display: table-header-group; }
 .num { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .center { text-align: center !important; }
+table.items td.middle { vertical-align: middle; }
 .nowrap { white-space: nowrap; }
 .generic { color: #64748B; font-size: 8.5px; }
 .totals { width: 46%; margin-left: auto; border-collapse: collapse; page-break-inside: avoid; }
 .totals td { padding: 3px 6px; border: 1px solid #CBD5E1; }
 .totals .grand td { background: #CCFBF1; font-weight: 700; font-size: 10.5px; }
+.totals .advance td { color: #C0392B; }
+.totals .balance td { font-weight: 700; font-size: 10.5px; }
 .words { margin: 6px 0 10px; font-weight: 700; text-transform: uppercase; }
 .footer-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 18px; page-break-inside: avoid; }
 .signature { text-align: center; min-width: 180px; }
 .signature img { max-height: 60px; max-width: 180px; object-fit: contain; display: block; margin: 0 auto 2px; }
 .sig-line { border-top: 1px solid #0F172A; padding-top: 3px; font-size: 8.5px; }
+.sign-images { display: flex; align-items: flex-end; justify-content: center; gap: 12px; margin-bottom: 2px; }
+.sign-images img { margin: 0; }
+.sign-images img.stamp { max-width: 110px; max-height: 110px; object-fit: contain; display: block; }
 .pre { white-space: pre-wrap; }
 .thanks { text-align: center; margin-top: 14px; color: #64748B; }
 .summary td { padding: 3px 8px 3px 0; }
@@ -154,24 +160,37 @@ export interface PdfSignature {
   dataUri: string | null;
 }
 
+/** A company stamp ready to print (Phase 9a) — same shape as a signature. */
+export type PdfStamp = PdfSignature;
+
 /**
- * Bottom-right signature block shared by the CI, PI and packing list (Phase 7d): the image above the line when there
- * is a signature, the line only otherwise. The line reads "{label} — {text}" (label = the signature's label, or
+ * Bottom-right signature block shared by the CI, PI and packing list (Phase 7d). Phase 9a: the company stamp prints
+ * to the **left** of the signature image, both sitting on the line (stamp ≤ 110 px, aspect kept); stamp only → the
+ * stamp above the line; neither → the line only. The line reads "{label} — {text}" (label = the signature's label, or
  * `fallbackLabel` without one).
  */
 export function SignatureBlock({
   signature,
+  stamp,
   text,
   fallbackLabel,
 }: {
   signature: PdfSignature | null | undefined;
+  stamp?: PdfStamp | null;
   text: string;
   fallbackLabel?: string;
 }) {
   const label = signature?.label ?? fallbackLabel;
+  const stampUri = stamp?.dataUri ?? null;
+  const signatureUri = signature?.dataUri ?? null;
   return (
     <div className="signature">
-      {signature?.dataUri && <img src={signature.dataUri} alt="" />}
+      {(stampUri || signatureUri) && (
+        <div className="sign-images">
+          {stampUri && <img className="stamp" src={stampUri} alt="" />}
+          {signatureUri && <img src={signatureUri} alt="" />}
+        </div>
+      )}
       <div className="sig-line">{label ? `${label} — ${text}` : text}</div>
     </div>
   );

@@ -464,6 +464,14 @@ export interface OrderDetail {
   signatureId: string | null;
   /** The selected e-signature (label only; the image is loaded by the PDF routes). */
   signature: { id: string; label: string } | null;
+  /** Phase 9a: company stamp printed left of the signature (carried to the CI at finalize). */
+  stampId: string | null;
+  stamp: { id: string; label: string } | null;
+  /** Phase 9a: advance payments (PI PDF only). */
+  advancePayments: AdvancePayment[];
+  advanceTotalUsd: number;
+  /** total_cnf − advances (negative if a revision lowered the total below them). */
+  balancePayableUsd: number;
   rejectionReason: string | null;
   rejectedAt: string | null;
   rejectedByName: string | null;
@@ -650,6 +658,20 @@ export interface Signature {
   createdAt: string;
 }
 
+/** Phase 9a: a company stamp (address seal) — same shape as a signature, owned by the company. */
+export type CompanyStamp = Signature;
+
+/** Phase 9a: money received in advance against a PI. */
+export interface AdvancePayment {
+  id: string;
+  amountUsd: number;
+  /** YYYY-MM-DD */
+  receivedOn: string;
+  reference: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
 export interface InvoiceDetail {
   id: string;
   companyId: string;
@@ -696,6 +718,9 @@ export interface InvoiceDetail {
   customer: { id: string; code: string; name: string; businessName: string | null } | null;
   bank: BankSummary | null;
   signature: { id: string; label: string; userId: string; url: string | null } | null;
+  /** Phase 9a: company stamp printed left of the signature. */
+  stampId: string | null;
+  stamp: { id: string; label: string } | null;
   items: InvoiceItemDetail[];
   createdByName: string | null;
   createdAt: string;
@@ -724,8 +749,10 @@ export interface PackingOrderSummary {
 
 export interface PackingListItemDetail {
   id: string;
-  cartonStart: number | null;
-  cartonEnd: number | null;
+  /** Phase 9a: typed carton no. ("1 - 2"); null on a sub-line. */
+  cartonNo: string | null;
+  /** Phase 9a: packed in the same carton(s) as the line above. */
+  sharesCarton: boolean;
   /** null = "Other item" (free text). */
   productId: string | null;
   description: string | null;
@@ -754,6 +781,11 @@ export interface PackingListDetail {
   cbm: number | null;
   marks: string | null;
   date: string | null;
+  /** Phase 9a: the list's own e-signature / company stamp (prefilled from the PI at creation). */
+  signatureId: string | null;
+  stampId: string | null;
+  signature: { id: string; label: string } | null;
+  stamp: { id: string; label: string } | null;
   createdAt: string;
   updatedAt: string;
   items: PackingListItemDetail[];

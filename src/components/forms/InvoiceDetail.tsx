@@ -9,6 +9,7 @@ import { Controller, useForm, useWatch, type UseFormRegister } from "react-hook-
 import { toast } from "sonner";
 import { FormField } from "@/components/forms/FormField";
 import { SignaturePicker } from "@/components/forms/SignaturePicker";
+import { StampPicker } from "@/components/forms/StampPicker";
 import { EntityCombobox } from "@/components/shared/EntityCombobox";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { PdfButtons } from "@/components/shared/PdfButtons";
@@ -62,6 +63,7 @@ function toForm(inv: Invoice): InvoiceUpdateInput {
     notes: s(inv.notes),
     bankDetailId: s(inv.bankDetailId),
     signatureId: s(inv.signatureId),
+    stampId: s(inv.stampId),
   };
 }
 
@@ -598,7 +600,7 @@ export function InvoiceDetail({ id }: { id: string }) {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Bank & signature</CardTitle>
+            <CardTitle className="text-base">Bank, signature & stamp</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             {editable ? (
@@ -649,6 +651,25 @@ export function InvoiceDetail({ id }: { id: string }) {
                 />
               ) : (
                 !inv.signature && <div className="text-sm text-text-secondary">No signature.</div>
+              )}
+            </div>
+
+            {/* Phase 9a: company stamp, printed left of the signature (carried over from the PI at creation). */}
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-text-secondary">Company stamp (printed left of the signature)</div>
+              {inv.stamp && (!editable || formState.dirtyFields.stampId === undefined) && (
+                <div className="flex items-center gap-3 rounded-lg border bg-paper p-2">
+                  <span className="text-sm">Current: {inv.stamp.label}</span>
+                </div>
+              )}
+              {editable ? (
+                <Controller
+                  control={control}
+                  name="stampId"
+                  render={({ field }) => <StampPicker value={field.value ?? ""} onChange={(v) => field.onChange(v)} />}
+                />
+              ) : (
+                !inv.stamp && <div className="text-sm text-text-secondary">No stamp.</div>
               )}
             </div>
           </CardContent>

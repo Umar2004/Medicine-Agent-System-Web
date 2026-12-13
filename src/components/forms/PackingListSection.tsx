@@ -2,13 +2,16 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowDown, ArrowUp, Loader2, Plus, Save, Trash2 } from "lucide-react";
-import { useEffect, useMemo } from "react";
+import { AlertTriangle, ArrowDown, ArrowUp, Check, CornerDownRight, Loader2, PenTool, Plus, Save, Stamp, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { FormField } from "@/components/forms/FormField";
 import { ItemDescriptionCombobox, type ItemOption } from "@/components/forms/ItemDescriptionCombobox";
+import { SignaturePicker } from "@/components/forms/SignaturePicker";
+import { StampPicker } from "@/components/forms/StampPicker";
 import { ErrorState } from "@/components/shared/ErrorState";
+import { FormSheet } from "@/components/shared/FormSheet";
 import { PdfButtons } from "@/components/shared/PdfButtons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,7 +21,7 @@ import { confirmDanger, showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
 import { shipmentReferenceFor } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
-import { packingListSchema, type PackingListInput } from "@/lib/validations/packing-lists";
+import { packingListSchema, type PackingListInput, type PackingListSignStampInput } from "@/lib/validations/packing-lists";
 import type { OrderDetail, PackingListDetail } from "@/types/entities";
 
 const optionalNumber = { setValueAs: (v: unknown) => (v === "" || v === null || v === undefined ? null : Number(v)) };
@@ -26,7 +29,7 @@ type ProductOption = ItemOption;
 
 type Line = PackingListInput["items"][number];
 
-const emptyLine = (): Line => ({ cartonStart: null, cartonEnd: null, productId: null, description: "", packingDetails: "" });
+const emptyLine = (sharesCarton = false): Line => ({ cartonNo: "", sharesCarton, productId: null, description: "", packingDetails: "" });
 
 /** The order's products, in PI order — the choices of the "Description of Item" picker (audit/08 §6.10). */
 function productOptions(order: OrderDetail): ProductOption[] {
@@ -37,7 +40,7 @@ function productOptions(order: OrderDetail): ProductOption[] {
   return [...seen].map(([productId, label]) => ({ productId, label }));
 }
 
-/** A new list starts with one line per product; the user adds, splits, reorders and removes lines. */
+/** A new list starts with one line per product; the user adds, groups, reorders and removes lines. */
 function fromOrder(order: OrderDetail, options: ProductOption[]): PackingListInput {
   return {
     shipmentReference: "",
@@ -62,9 +65,9 @@ function fromList(pl: PackingListDetail): PackingListInput {
     cbm: pl.cbm,
     marks: pl.marks ?? "",
     date: pl.date ?? "",
-    items: pl.items.map((i) => ({
-      cartonStart: i.cartonStart,
-      cartonEnd: i.cartonEnd,
+    items: pl.items.map((i, index) => ({
+      cartonNo: i.cartonNo ?? "",
+      sharesCarton: index > 0 && i.sharesCarton,
       productId: i.productId,
       description: i.description ?? "",
       packingDetails: i.packingDetails ?? "",
@@ -72,19 +75,30 @@ function fromList(pl: PackingListDetail): PackingListInput {
   };
 }
 
-const cartonCount = (l: Pick<Line, "cartonStart" | "cartonEnd">) =>
-  l.cartonStart !== null && l.cartonEnd !== null && l.cartonEnd >= l.cartonStart ? l.cartonEnd - l.cartonStart + 1 : null;
+/**
+ * The carton group of line `index` (Phase 9a): its carton line and the sub-lines under it (`sharesCarton`).
+ * Returns [first, last] indices.
+ */
+function groupOf(lines: Pick<Line, "sharesCarton">[], index: number): [number, number] {
+  let start = index;
+  while (start > 0 && lines[start]?.sharesCarton) start--;
+  let end = start;
+  while (end + 1 < lines.length && lines[end + 1]?.sharesCarton) end++;
+  return [start, end];
+}
 
 /**
- * Section 1 of the Packing page (Phase 7): the order's packing list in the layout of the client's sample — carton
- * ranges, item picked from the order's products or typed as free text (one combobox, Phase 7c), packing details, then the typed summary. Saving
- * never touches stock. Editable from `confirmed` until the order is completed (`editable` decided by the page).
+ * Section 1 of the Packing page (Phase 7): the order's packing list in the layout of the client's sample. Phase 9a:
+ * the carton no. is typed ("1 - 2"), never calculated; "+" adds another product to the same carton(s) (a sub-line,
+ * printed under one merged Carton No cell); the list has its own e-signature and company stamp. Saving never touches
+ * stock. Editable from `confirmed` until the order is completed (`editable` decided by the page).
  */
 export function PackingListSection({ order, editable }: { order: OrderDetail; editable: boolean }) {
   const queryClient = useQueryClient();
   const options = useMemo(() => productOptions(order), [order]);
   const listId = order.packingList?.id ?? null;
   const detailKey = ["packing-lists", "detail", listId];
+  const [signSheet, setSignSheet] = useState<"signature" | "stamp" | null>(null);
 
   const existing = useQuery({
     queryKey: detailKey,
@@ -96,7 +110,7 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
   const form = useForm<PackingListInput>({ resolver: zodResolver(packingListSchema), defaultValues: fromOrder(order, options) });
   const { register, control, handleSubmit, reset, setValue, getValues, formState } = form;
   const { errors } = formState;
-  const { fields, append, remove, move } = useFieldArray({ control, name: "items" });
+  const { fields, append, insert, remove, move } = useFieldArray({ control, name: "items" });
   const items = useWatch({ control, name: "items" });
 
   useEffect(() => {
@@ -121,6 +135,21 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
     onError: (err) => showError(errorMessage(err), "Could not save the packing list"),
   });
 
+  const signStamp = useMutation({
+    mutationFn: (body: PackingListSignStampInput) => api.patch<PackingListDetail>(`/api/packing-lists/${listId}`, body),
+    onSuccess: (saved, body) => {
+      // Only the sign/stamp fields changed — keep any unsaved line edits in the form.
+      queryClient.setQueryData(["packing-lists", "detail", saved.id], (old: PackingListDetail | undefined) =>
+        old ? { ...old, signatureId: saved.signatureId, stampId: saved.stampId, signature: saved.signature, stamp: saved.stamp, updatedAt: saved.updatedAt } : saved,
+      );
+      const what = body.signatureId !== undefined ? "E-signature" : "Company stamp";
+      const removed = body.signatureId === null || body.stampId === null;
+      toast.success(removed ? `${what} removed` : `${what} saved`);
+      setSignSheet(null);
+    },
+    onError: (err) => showError(errorMessage(err), "Could not save"),
+  });
+
   const removeList = useMutation({
     mutationFn: () => api.del<{ id: string }>(`/api/packing-lists/${listId}`),
     onSuccess: () => {
@@ -131,10 +160,43 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
     onError: (err) => showError(errorMessage(err)),
   });
 
-  const totalFromRanges = (items ?? []).reduce((sum, l) => sum + (cartonCount(l) ?? 0), 0);
-  const missing = options.filter((o) => !(items ?? []).some((l) => l.productId === o.productId));
+  const lines = items ?? [];
+  const missing = options.filter((o) => !lines.some((l) => l.productId === o.productId));
   const printedNumber = order.activeInvoice?.invoiceNumber ?? order.orderNumber;
   const itemErrors = errors.items;
+
+  /** Move a whole carton group past the previous / next group (react-hook-form `move`, one line at a time). */
+  const moveGroup = (index: number, direction: -1 | 1) => {
+    const all = getValues("items");
+    const [start, end] = groupOf(all, index);
+    if (direction === -1) {
+      if (start === 0) return;
+      const [prevStart] = groupOf(all, start - 1);
+      for (let i = 0; i < start - prevStart; i++) move(prevStart, end);
+    } else {
+      if (end === all.length - 1) return;
+      const [, nextEnd] = groupOf(all, end + 1);
+      for (let i = 0; i < end - start + 1; i++) move(start, nextEnd);
+    }
+  };
+
+  const removeLine = async (index: number) => {
+    const all = getValues("items");
+    if (all[index]?.sharesCarton) {
+      remove(index);
+      return;
+    }
+    const [start, end] = groupOf(all, index);
+    const subLines = end - start;
+    if (subLines > 0) {
+      const ok = await confirmDanger({
+        title: `Remove this carton and its ${subLines + 1} products?`,
+        text: "The carton line and every product packed in it are removed from the list.",
+      });
+      if (!ok) return;
+    }
+    remove(Array.from({ length: subLines + 1 }, (_, i) => start + i));
+  };
 
   if (listId && existing.isLoading) return <Skeleton className="h-80 w-full" />;
   if (listId && existing.isError) return <ErrorState error={existing.error} />;
@@ -147,11 +209,37 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
           <p className="text-sm text-text-secondary">
             {pl
               ? `Last saved ${formatDate(pl.updatedAt)}${pl.invoiceNumber ? ` · Printed for invoice ${pl.invoiceNumber}` : ""}`
-              : "Not saved yet — one line per product to start with; add, split or reorder lines as packed."}
+              : "Not saved yet — one line per product to start with; add, group or reorder lines as packed."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {pl && <PdfButtons path={`/api/packing-lists/${pl.id}/pdf`} label="Packing list PDF" />}
+          {pl && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!editable}
+                onClick={() => setSignSheet("signature")}
+                title={pl.signature ? `E-signature: ${pl.signature.label}` : "Add an e-signature to the packing list"}
+              >
+                {pl.signature ? <Check className="text-success-text" /> : <PenTool />}
+                {pl.signature ? `E-signature: ${pl.signature.label}` : "E-signature"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!editable}
+                onClick={() => setSignSheet("stamp")}
+                title={pl.stamp ? `Company stamp: ${pl.stamp.label}` : "Add the company stamp to the packing list"}
+              >
+                {pl.stamp ? <Check className="text-success-text" /> : <Stamp />}
+                {pl.stamp ? `Stamp: ${pl.stamp.label}` : "Company stamp"}
+              </Button>
+              <PdfButtons path={`/api/packing-lists/${pl.id}/pdf`} label="Packing list PDF" />
+            </>
+          )}
           {editable && pl && (
             <Button
               type="button"
@@ -182,7 +270,8 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
           <CardHeader>
             <CardTitle className="text-base">Cartons</CardTitle>
             <p className="text-xs text-text-muted">
-              Pick a product of this order, or type any other item as free text. The same product can be on several lines.
+              Type the carton number as packed (e.g. 1 - 2, 3, 15-20). Use + to add another product packed in the same
+              carton. Pick a product of this order, or type any other item as free text.
             </p>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -190,41 +279,44 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
               <table className="w-full min-w-[860px] text-sm">
                 <thead className="text-xs text-text-secondary">
                   <tr className="border-b">
-                    <th className="w-24 py-2 pr-2 text-left font-medium">From CTN</th>
-                    <th className="w-24 py-2 pr-2 text-left font-medium">To CTN</th>
+                    <th className="w-36 py-2 pr-2 text-left font-medium">Carton No</th>
                     <th className="py-2 pr-2 text-left font-medium">Description of item</th>
                     <th className="w-64 py-2 pr-2 text-left font-medium">Packing details</th>
-                    <th className="w-28" />
+                    <th className="w-36" />
                   </tr>
                 </thead>
                 <tbody>
                   {fields.map((field, index) => {
                     const err = Array.isArray(itemErrors) ? itemErrors[index] : undefined;
-                    const line = items?.[index];
-                    const count = line ? cartonCount(line) : null;
+                    const line = lines[index];
+                    const sub = !!line?.sharesCarton;
+                    const [gStart, gEnd] = groupOf(lines, index);
+                    const groupCount = gEnd - gStart + 1;
+                    const canUp = sub ? index - 1 > gStart : gStart > 0;
+                    const canDown = sub ? index < gEnd : gEnd < fields.length - 1;
                     return (
-                      <tr key={field.id} className="align-top">
+                      <tr key={field.id} className={sub ? "align-top" : "border-t align-top first:border-t-0"}>
                         <td className="py-1.5 pr-2">
-                          <Input
-                            type="number"
-                            min={1}
-                            className="font-mono"
-                            aria-label={`From carton, line ${index + 1}`}
-                            {...register(`items.${index}.cartonStart`, optionalNumber)}
-                          />
+                          {sub ? (
+                            <span className="flex h-9 items-center gap-1 pl-2 text-xs text-text-muted">
+                              <CornerDownRight className="size-3.5" />
+                              same carton
+                            </span>
+                          ) : (
+                            <>
+                              <Input
+                                className="font-mono"
+                                placeholder="1 - 2"
+                                maxLength={50}
+                                aria-label={`Carton No, line ${index + 1}`}
+                                aria-invalid={!!err?.cartonNo || undefined}
+                                {...register(`items.${index}.cartonNo`)}
+                              />
+                              {err?.cartonNo && <p className="mt-1 text-xs text-destructive">{err.cartonNo.message}</p>}
+                            </>
+                          )}
                         </td>
-                        <td className="py-1.5 pr-2">
-                          <Input
-                            type="number"
-                            min={1}
-                            className="font-mono"
-                            aria-label={`To carton, line ${index + 1}`}
-                            aria-invalid={!!err?.cartonEnd || undefined}
-                            {...register(`items.${index}.cartonEnd`, optionalNumber)}
-                          />
-                          {err?.cartonEnd && <p className="mt-1 text-xs text-destructive">{err.cartonEnd.message}</p>}
-                        </td>
-                        <td className="py-1.5 pr-2">
+                        <td className={sub ? "py-1.5 pr-2 pl-6" : "py-1.5 pr-2"}>
                           <Controller
                             control={control}
                             name={`items.${index}.description`}
@@ -252,21 +344,28 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
                             aria-label={`Packing details, line ${index + 1}`}
                             {...register(`items.${index}.packingDetails`)}
                           />
-                          {count !== null && (
-                            <p className="mt-1 text-xs text-text-muted">
-                              {count.toLocaleString()} carton{count === 1 ? "" : "s"}
-                            </p>
-                          )}
                         </td>
                         <td className="py-1.5">
                           <div className="flex justify-end">
+                            {!sub && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Add another product to this carton, line ${index + 1}`}
+                                title="Add another product to this carton"
+                                onClick={() => insert(gEnd + 1, emptyLine(true))}
+                              >
+                                <Plus />
+                              </Button>
+                            )}
                             <Button
                               type="button"
                               variant="ghost"
                               size="icon-sm"
                               aria-label={`Move line ${index + 1} up`}
-                              disabled={index === 0}
-                              onClick={() => move(index, index - 1)}
+                              disabled={!canUp}
+                              onClick={() => (sub ? move(index, index - 1) : moveGroup(index, -1))}
                             >
                               <ArrowUp />
                             </Button>
@@ -275,8 +374,8 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
                               variant="ghost"
                               size="icon-sm"
                               aria-label={`Move line ${index + 1} down`}
-                              disabled={index === fields.length - 1}
-                              onClick={() => move(index, index + 1)}
+                              disabled={!canDown}
+                              onClick={() => (sub ? move(index, index + 1) : moveGroup(index, 1))}
                             >
                               <ArrowDown />
                             </Button>
@@ -286,8 +385,8 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
                               size="icon-sm"
                               className="text-destructive hover:text-destructive"
                               aria-label={`Remove line ${index + 1}`}
-                              onClick={() => remove(index)}
-                              disabled={fields.length === 1}
+                              onClick={() => void removeLine(index)}
+                              disabled={!sub && groupCount === fields.length}
                             >
                               <Trash2 />
                             </Button>
@@ -300,16 +399,7 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
               </table>
             </div>
             {!Array.isArray(itemErrors) && itemErrors?.message && <p className="text-sm text-destructive">{itemErrors.message}</p>}
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                // A new line continues the carton numbering of the last one.
-                const last = getValues("items").at(-1);
-                const next = last?.cartonEnd ?? null;
-                append({ ...emptyLine(), cartonStart: next === null ? null : next + 1 });
-              }}
-            >
+            <Button type="button" variant="outline" onClick={() => append(emptyLine())}>
               <Plus />
               Add line
             </Button>
@@ -345,12 +435,7 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
             <FormField label="Marks" htmlFor="marks" error={errors.marks?.message}>
               <Input id="marks" placeholder="e.g. APP/Solomon Islands" {...register("marks")} />
             </FormField>
-            <FormField
-              label="Total number of cartons"
-              htmlFor="totalCartons"
-              error={errors.totalCartons?.message}
-              hint={totalFromRanges > 0 ? `Carton ranges add up to ${totalFromRanges.toLocaleString()}` : undefined}
-            >
+            <FormField label="Total number of cartons" htmlFor="totalCartons" error={errors.totalCartons?.message}>
               <Input id="totalCartons" placeholder="e.g. 2800CTN" {...register("totalCartons")} />
             </FormField>
             <FormField label="Container info" htmlFor="containerInfo" error={errors.containerInfo?.message} className="md:col-span-3">
@@ -368,6 +453,79 @@ export function PackingListSection({ order, editable }: { order: OrderDetail; ed
           </CardContent>
         </Card>
       </fieldset>
+
+      {pl && editable && (
+        <SignStampSheet
+          kind={signSheet}
+          onOpenChange={(open) => !open && setSignSheet(null)}
+          current={signSheet === "stamp" ? pl.stampId : pl.signatureId}
+          isPending={signStamp.isPending}
+          onSave={(id) => signStamp.mutate(signSheet === "stamp" ? { stampId: id } : { signatureId: id })}
+        />
+      )}
     </form>
+  );
+}
+
+/**
+ * Phase 9a: the packing list's own e-signature / company stamp. Saved on the list only (`PATCH`); "Remove" clears it.
+ * Rendered outside the main form's submit flow (FormSheet has its own form id).
+ */
+function SignStampSheet({
+  kind,
+  onOpenChange,
+  current,
+  isPending,
+  onSave,
+}: {
+  kind: "signature" | "stamp" | null;
+  onOpenChange: (open: boolean) => void;
+  current: string | null;
+  isPending: boolean;
+  onSave: (id: string | null) => void;
+}) {
+  const [value, setValue] = useState(current ?? "");
+  useEffect(() => {
+    if (kind) setValue(current ?? "");
+  }, [kind, current]);
+  const isStamp = kind === "stamp";
+
+  return (
+    <FormSheet
+      open={kind !== null}
+      onOpenChange={onOpenChange}
+      title={isStamp ? "Company stamp on the packing list" : "E-signature on the packing list"}
+      description={
+        isStamp
+          ? "Printed left of the signature on this packing list only."
+          : "Printed bottom-right on this packing list only. Pick one of your own signatures."
+      }
+      formId={isStamp ? "packing-stamp-form" : "packing-signature-form"}
+      onSubmit={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!value) {
+          showError(isStamp ? "Pick a stamp, or use Remove." : "Pick a signature, or use Remove.");
+          return;
+        }
+        onSave(value);
+      }}
+      submitLabel={isStamp ? "Save stamp" : "Save signature"}
+      isPending={isPending}
+    >
+      {isStamp ? <StampPicker value={value} onChange={setValue} /> : <SignaturePicker value={value} onChange={setValue} />}
+      {current && (
+        <Button
+          type="button"
+          variant="outline"
+          className="text-destructive hover:text-destructive"
+          disabled={isPending}
+          onClick={() => onSave(null)}
+        >
+          <Trash2 />
+          {isStamp ? "Remove stamp from the packing list" : "Remove signature from the packing list"}
+        </Button>
+      )}
+    </FormSheet>
   );
 }

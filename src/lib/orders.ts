@@ -7,6 +7,7 @@ import {
   db,
   invoices,
   manufacturers,
+  orderAdvancePayments,
   orderItems,
   orders,
   packingListItems,
@@ -26,8 +27,9 @@ import {
   getBankSummary,
   userNames,
 } from "@/lib/documents";
-import { centsToDecimal, lineTotalCents } from "@/lib/money";
+import { centsToDecimal, lineTotalCents, toCents } from "@/lib/money";
 import { lastQuotedPrice } from "@/lib/quotations";
+import { stampSummary } from "@/lib/stamps";
 import { emptyToNull, type DocumentInput } from "@/lib/validations";
 import type { PartyFieldsInput } from "@/lib/validations/orders";
 
@@ -109,7 +111,8 @@ export async function getOrderDetail(id: string, companyId: string | null) {
     .limit(1);
   if (!order) return null;
 
-  const [[customer], [company], bank, items, invoiceRows, sourceQuotation, names, signature, [packingList]] = await Promise.all([
+  const [[customer], [company], bank, items, invoiceRows, sourceQuotation, names, signature, [packingList], stamp, advancePayments] =
+    await Promise.all([
     db.select(customerSummaryColumns).from(customers).where(eq(customers.id, order.customerId)),
     db.select({ id: companies.id, name: companies.name }).from(companies).where(eq(companies.id, order.companyId)),
     getBankSummary(order.bankDetailId),
@@ -176,7 +179,10 @@ export async function getOrderDetail(id: string, companyId: string | null) {
       .from(packingLists)
       .where(eq(packingLists.orderId, id))
       .limit(1),
+    stampSummary(order.stampId),
+    getAdvancePayments(id),
   ]);
+  const advanceTotalCents = advancePayments.reduce((sum, p) => sum + toCents(p.amountUsd), 0);
 
   return {
     id: order.id,
@@ -230,6 +236,13 @@ export async function getOrderDetail(id: string, companyId: string | null) {
     orderingPhone: order.orderingPhone,
     signatureId: order.signatureId,
     signature,
+    stampId: order.stampId,
+    stamp,
+    // ── Advance payments (Phase 9a): printed on the PI PDF only ──
+    advancePayments,
+    advanceTotalUsd: advanceTotalCents / 100,
+    /** PI total as printed (total_cnf) − advances. Negative only when a revision lowered the total below them. */
+    balancePayableUsd: (toCents(order.totalCnf) - advanceTotalCents) / 100,
     items,
     invoices: invoiceRows,
     activeInvoice: invoiceRows.find((i) => i.status !== "cancelled") ?? null,
@@ -237,6 +250,22 @@ export async function getOrderDetail(id: string, companyId: string | null) {
   };
 }
 export type OrderDetail = NonNullable<Awaited<ReturnType<typeof getOrderDetail>>>;
+
+/** Advance payments of an order (not deleted), oldest first (Phase 9a). `exec` = a transaction in probes. */
+export async function getAdvancePayments(orderId: string, exec: typeof db | Transaction = db) {
+  return exec
+    .select({
+      id: orderAdvancePayments.id,
+      amountUsd: sql<number>`${orderAdvancePayments.amountUsd}::float8`,
+      receivedOn: orderAdvancePayments.receivedOn,
+      reference: orderAdvancePayments.reference,
+      note: orderAdvancePayments.note,
+      createdAt: orderAdvancePayments.createdAt,
+    })
+    .from(orderAdvancePayments)
+    .where(and(eq(orderAdvancePayments.orderId, orderId), eq(orderAdvancePayments.isDeleted, false)))
+    .orderBy(asc(orderAdvancePayments.receivedOn), asc(orderAdvancePayments.createdAt));
+}
 
 /** Locks the PI/order row (FOR UPDATE) for a state change; checks company + allowed statuses. */
 export async function lockOrder(tx: Transaction, id: string, companyId: string, allowed: OrderStatus[]) {

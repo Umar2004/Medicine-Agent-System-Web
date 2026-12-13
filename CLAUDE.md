@@ -33,7 +33,7 @@ This is a full rebuild of the existing .NET 8 (ASP.NET Core API + WPF Desktop) s
 | **Data Fetching** | TanStack Query v5 | Caching, optimistic updates |
 | **Charts** | ECharts (via echarts-for-react) | Dashboard analytics |
 | **PDF Generation** | Puppeteer (server-side) | HTML-to-PDF rendering |
-| **File Storage** | Supabase Storage | Company logos, e-signatures |
+| **File Storage** | Supabase Storage | Company logos, e-signatures, company stamps |
 | **Forms** | React Hook Form + Zod | Schema-based validation |
 | **Icons** | Lucide React | Consistent icon set |
 | **Date Handling** | date-fns | MM/YYYY formatting |
@@ -294,6 +294,8 @@ COMPANY-SCOPED (Has company_id — filtered in ALL queries):
   ├── document_revisions                    (QT/PI version history; scoped via the parent document)
   ├── invoices + invoice_items + invoice_files
   ├── company_bank_details
+  ├── company_stamps                        (Phase 9a — address seal; the company's, any member may pick it)
+  ├── order_advance_payments                (Phase 9a — advances received against a PI; PI PDF only)
   ├── supplier_price_history                (delivery costs since Phase 6: company_id NULL → shown in every company;
   │                                          older rows: company_id = the company whose order recorded the price)
   └── packing_lists + packing_list_items     (one per order since Phase 7; invoice_id = the CI it prints for)
@@ -385,6 +387,18 @@ CREATE TABLE signatures (
   image_url         TEXT NOT NULL,             -- Supabase storage URL
   created_at        TIMESTAMPTZ DEFAULT NOW(),
   is_deleted        BOOLEAN DEFAULT FALSE
+);
+
+CREATE TABLE company_stamps (                  -- Phase 9a: company stamp (address seal), printed left of the signature
+  id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id        UUID NOT NULL REFERENCES companies(id),   -- index company_stamps_company_idx
+  label             TEXT NOT NULL,             -- e.g. 'Address seal'
+  image_url         TEXT NOT NULL,             -- Supabase storage path stamps/{companyId}/…
+  uploaded_by       UUID REFERENCES users(id),
+  created_at        TIMESTAMPTZ DEFAULT NOW(),
+  is_deleted        BOOLEAN DEFAULT FALSE
+  -- Belongs to the COMPANY (unlike signatures): every user of the company may pick it. Upload / delete: owner and
+  -- admin only. Soft-deleted stamps leave the picker but still print where already used.
 );
 
 -- ===================== SHARED ENTITIES =====================
@@ -609,6 +623,7 @@ CREATE TABLE orders (
   payment_terms         TEXT,
   notes                 TEXT,
   bank_detail_id        UUID REFERENCES company_bank_details(id) ON DELETE SET NULL,
+  stamp_id              UUID REFERENCES company_stamps(id),  -- Phase 9a: PI stamp (section "stamp"); copied to the CI at finalize
   rejection_reason      TEXT,                     -- legacy "changes requested" text (feature removed; no longer written)
   rejected_by           UUID REFERENCES users(id),
   rejected_at           TIMESTAMPTZ,
@@ -638,6 +653,21 @@ CREATE TABLE order_items (
   cost_price_lkr        DECIMAL(18,2),     -- UNUSED since Phase 6 (Phase 2 line cost; not read or written — drop later)
   cost_price_type       TEXT,              -- UNUSED since Phase 6
   sort_order            INTEGER DEFAULT 0  -- a line split across batches keeps one sort_order
+);
+
+CREATE TABLE order_advance_payments (          -- Phase 9a: money paid in advance against a PI (several allowed)
+  id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id              UUID NOT NULL REFERENCES orders(id),   -- index order_advance_payments_order_idx
+  company_id            UUID NOT NULL REFERENCES companies(id),-- from the order row on the server, never the request
+  amount_usd            NUMERIC(12,2) NOT NULL CHECK (amount_usd > 0),
+  received_on           DATE NOT NULL,
+  reference             TEXT,              -- bank ref / TT no. (printed on the PI)
+  note                  TEXT,              -- internal, not printed
+  created_by            UUID REFERENCES users(id),
+  created_at            TIMESTAMPTZ DEFAULT NOW(),
+  is_deleted            BOOLEAN DEFAULT FALSE
+  -- Σ advances ≤ total_cnf (checked under the order lock). Any status except cancelled, also after the CI; no revision.
+  -- A revision below Σ advances is allowed (warning on the PI page). Printed on the PI PDF only.
 );
 
 -- ===================== REVISIONS =====================
@@ -686,6 +716,7 @@ CREATE TABLE invoices (
   ordering_country      TEXT,
   ordering_phone        TEXT,
   signature_id          UUID REFERENCES signatures(id),  -- user picks from their uploaded signatures
+  stamp_id              UUID REFERENCES company_stamps(id),  -- Phase 9a: from the PI at finalize; changeable on the draft
   bank_detail_id        UUID REFERENCES company_bank_details(id),
   notes                 TEXT,
   section_enforcement   JSONB,             -- sections the PI had OFF that this CI must complete, e.g. {"freight": true}
@@ -737,6 +768,8 @@ CREATE TABLE packing_lists (
   cbm                   DECIMAL(10,2),
   marks                 TEXT,
   date                  DATE,
+  signature_id          UUID REFERENCES signatures(id),       -- Phase 9a: the list's own e-signature (prefilled from the PI)
+  stamp_id              UUID REFERENCES company_stamps(id),   -- Phase 9a: the list's own stamp (prefilled from the PI)
   created_at            TIMESTAMPTZ DEFAULT NOW(),
   updated_at            TIMESTAMPTZ DEFAULT NOW()
 );
@@ -744,8 +777,9 @@ CREATE TABLE packing_lists (
 CREATE TABLE packing_list_items (
   id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   packing_list_id       UUID NOT NULL REFERENCES packing_lists(id) ON DELETE CASCADE,
-  carton_start          INTEGER,
-  carton_end            INTEGER,
+  carton_no             TEXT,       -- Phase 9a: typed, never calculated: "3" / "1 - 2" (normalised); NULL on a sub-line
+  shares_carton         BOOLEAN NOT NULL DEFAULT FALSE,  -- Phase 9a: sub-line = same carton(s) as the line above
+                                    --   CHECK (NOT shares_carton OR carton_no IS NULL); the first line is never a sub-line
   product_id            UUID REFERENCES products(id),  -- the order product picked; NULL = "Other item"
   description           TEXT,       -- printed text (filled from the product, editable)
   packing_details       TEXT,       -- Formula: "(10X1)X10CTN=100 CTN"
@@ -879,7 +913,7 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
   Receive-stock sheet (`POST /api/suppliers` accepts `manage_suppliers` **or** `receive_stock`). Reading receipts needs
   one of the `/stock-receipts`, `/products` or `/orders` modules. Receipts are not linked to orders (an old row's
   link is shown only to users with access to that order's company).
-- **Actions without a dedicated key:** companies & roles = owner only; signatures = any user (own signatures only); supplier price comparison = `manage_suppliers` or `view_reports`
+- **Actions without a dedicated key:** companies & roles = owner only; signatures = any user (own signatures only); company stamps = pick: any user of the company, upload / delete: owner or admin (Phase 9a); advance payments on a PI = `manage_proforma_invoices` or `manage_orders` (Phase 9a); supplier price comparison = `manage_suppliers` or `view_reports`
 
 **2. Dashboard Module Permissions** (DB via `role_permissions` junction table):
 - Controls sidebar visibility per role
@@ -978,11 +1012,15 @@ COMMERCIAL INVOICE (CI)     same orders row, document_type = commercial_invoice 
     shows an extra "this will reopen a paid order" warning first.
 
 PACKING (Phase 7)           /orders/[id]/packing — between Confirm and Invoice (OrderPacking.tsx)
-  1. Packing list (manage_packing_lists, PackingListSection) — one packing_lists row per ORDER. Lines: carton
-     from–to · description of item = ONE combobox (`ItemDescriptionCombobox`, Phase 7c): pick an order product
+  1. Packing list (manage_packing_lists, PackingListSection) — one packing_lists row per ORDER. Lines: Carton No
+     (typed "1 - 2" / "3", `/^\d+(\s*-\s*\d+)?$/`, saved "15 - 20"; Phase 9a) · description of item = ONE combobox (`ItemDescriptionCombobox`, Phase 7c): pick an order product
      (brand + unit → product_id + text) or type free text (product_id NULL; typing a product's exact name links it)
-     · packing details. Same product on several lines OK; reorder/remove. Typed summary: total cartons,
-     container info, gross/net weight, CBM, marks, date ("Carton ranges add up to N" is only a hint). Warning
+     · packing details. Same product on several lines OK; reorder/remove. "+" on a carton line adds a sub-line
+     (`shares_carton`, "↳ same carton", no Carton No) — another product in the same carton(s); removing a carton line
+     with sub-lines asks and removes the group; groups move together. No carton calculation anywhere (Phase 9a).
+     Typed summary: total cartons, container info, gross/net weight, CBM, marks, date. Header buttons "E-signature" /
+     "Company stamp" (`PATCH /api/packing-lists/[id]`) set the list's own signature / stamp — prefilled from the PI
+     at creation; the PDF prints only these (Phase 9a). Warning
      (not a block) for order products on no line. No stock effect. Editable from confirmed until the order is
      completed or cancelled (also after the CI is issued — every edit audited PackingListUpdated).
   2. Batches (approve_orders, BatchesSection = the Phase 5 rows, §7.8) — confirmed / batch_assigned only;
@@ -1180,6 +1218,8 @@ export const ACTION_TYPES = {
   PACKING_LIST_CREATED: 'PackingListCreated', PACKING_LIST_UPDATED: 'PackingListUpdated',
   PACKING_LIST_DELETED: 'PackingListDeleted',
   SIGNATURE_UPLOADED: 'SignatureUploaded', SIGNATURE_DELETED: 'SignatureDeleted',
+  STAMP_UPLOADED: 'StampUploaded', STAMP_DELETED: 'StampDeleted',                       // Phase 9a
+  ADVANCE_PAYMENT_ADDED: 'AdvancePaymentAdded', ADVANCE_PAYMENT_REMOVED: 'AdvancePaymentRemoved', // Phase 9a
   MANUFACTURER_CREATED: 'ManufacturerCreated', MANUFACTURER_UPDATED: 'ManufacturerUpdated',
   MANUFACTURER_DELETED: 'ManufacturerDeleted',
   BANK_DETAIL_CREATED: 'BankDetailCreated', BANK_DETAIL_UPDATED: 'BankDetailUpdated',
@@ -1288,7 +1328,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET | `/api/orders` | List PIs and CIs (documentType, status, customer, date, search filters; `awaitingPayment=1` = invoiced with an issued CI; rows carry `awaitingPayment`) |
 | POST | `/api/orders` | Create a PI directly (no quotation) → `draft`, number `PI-{code}-{seq}` |
 | GET/PUT/DELETE | `/api/orders/[id]` | Detail / edit PI (after sending: new revision, → `negotiating`) / delete draft PI |
-| PATCH | `/api/orders/[id]/sections` | `{ section: "bank", bankDetailId }` \| `{ section: "other", paymentTerms, marks, notes }` \| `{ section: "signature", signatureId }` (own signature): fill in a section without a revision or status change; turns it ON (`manage_proforma_invoices`; draft → batch_assigned) |
+| PATCH | `/api/orders/[id]/sections` | `{ section: "bank", bankDetailId }` \| `{ section: "other", paymentTerms, marks, notes }` \| `{ section: "signature", signatureId }` (own signature) \| `{ section: "stamp", stampId }` (a live stamp of the order's company, Phase 9a): fill in a section without a revision or status change; turns it ON (`manage_proforma_invoices`; draft → batch_assigned) |
 | POST | `/api/orders/[id]/send` | Mark PI as sent: `draft`/`negotiating` → `sent` |
 | POST | `/api/orders/[id]/confirm` | Customer confirmed: `sent`/`negotiating` → `confirmed` |
 | POST | `/api/orders/[id]/assign-batches` | `{ allocations: [{ orderItemId, rows }] }` (§7.8) — `confirmed` → `batch_assigned`, received stock turned into batches, stock deducted (lines may split across batches). On a `batch_assigned` PI it **edits**: releases the current assignment and applies the new one in one transaction (`applyBatchAssignment`) |
@@ -1301,6 +1341,8 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET | `/api/orders/next-number?customerId=` | Preview of the next PI number |
 | GET | `/api/orders/last-sale-price` | Last price for customer+product |
 | GET | `/api/orders/[id]/stock` | Per product: ordered on this PI vs stock on hand (unbatched + batches) — "Stock for this order" card on confirmed PIs |
+| GET/POST | `/api/orders/[id]/advance-payments` | Phase 9a: list (+ `advanceTotalUsd`, `balancePayableUsd`) / add `{ amountUsd, receivedOn, reference?, note? }` — `manage_proforma_invoices` or `manage_orders`; any status but cancelled; no revision; Σ ≤ PI total ("Advance payments can't be more than the PI total (US$ x)"); audited `AdvancePaymentAdded` |
+| DELETE | `/api/orders/[id]/advance-payments/[paymentId]` | Soft delete; audited `AdvancePaymentRemoved` |
 
 ### Revisions (COMPANY-SCOPED via the parent document)
 | Method | Route | Description |
@@ -1330,6 +1372,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET | `/api/packing-lists?state=all\|to_pack\|packed\|invoiced\|completed&stock=short\|ready&orderId=&search=` | One row per order from `confirmed` on, with its packing list and live CI (Packing page list); `stock` = confirmed orders short of stock / ready (§7.9); rows carry `stockShort` |
 | POST | `/api/packing-lists` | Create for an order (`{ orderId, … }`): one per order, order `confirmed` / `batch_assigned` / `invoiced`; line products must be on the order |
 | GET/PUT/DELETE | `/api/packing-lists/[id]` | Detail / update / hard delete — blocked once the order is completed or cancelled; every update audited |
+| PATCH | `/api/packing-lists/[id]` | Phase 9a: `{ signatureId?, stampId? }` (`null` removes; own signature / live company stamp) — the list's own e-signature and stamp; same permission and status rule as update; audited `PackingListUpdated` |
 | GET | `/api/packing-lists/[id]/pdf` | Packing List PDF (before the invoice: with the PI number) |
 
 ### Dashboard
@@ -1369,6 +1412,13 @@ All take `format=json\|xlsx\|pdf`, `dateFrom`/`dateTo`, `refresh=1`, `scope=all`
 | POST | `/api/signatures/upload` | Upload e-signature image to Supabase |
 | GET | `/api/signatures` | List available signatures |
 
+### Company stamps (COMPANY-SCOPED) — Phase 9a
+| Method | Route | Description |
+|--------|-------|-------------|
+| GET | `/api/stamps` | The company's stamps (not deleted) — any user of the company |
+| POST | `/api/stamps/upload` | Upload PNG/JPG ≤ 1 MB to `stamps/{companyId}/…` — owner / admin only (else 403 + `PermissionDenied`); audited `StampUploaded` |
+| DELETE | `/api/stamps/[id]` | Soft delete — owner / admin only; audited `StampDeleted`; still prints where already used |
+
 ---
 
 ## 10. PDF GENERATION
@@ -1376,12 +1426,14 @@ All take `format=json\|xlsx\|pdf`, `dateFrom`/`dateTo`, `refresh=1`, `scope=all`
 ### Four PDF Types
 
 1. **Quotation** — A4 Landscape (QT; only the sections switched on)
-2. **Proforma Invoice** — A4 Landscape (PI); the PI's e-signature image above the signature line when set (Phase 7d)
+2. **Proforma Invoice** — A4 Landscape (PI); the PI's e-signature image above the signature line when set (Phase 7d),
+   the company stamp left of it (Phase 9a); advance payments under the total (Phase 9a, below)
 3. **Invoice** (CI) — A4 Landscape, with parties + signature. Printed heading and UI name are just "INVOICE" / "Invoice"; internally it stays `commercial_invoice`
 4. **Packing List** — A4 Portrait, the client's sample layout (audit/08 §6.10): "PACKING LIST", the shipment reference
    centred bold underlined, Carton No · Description of Item · Packing Details, the summary (Total Number of Cartons +
-   container info, Gross/Net Weight, CBM, Marks), date bottom-left, signature bottom-right (the live invoice's
-   e-signature, else the PI's; none → line only — Phase 7d). No batch, supplier, GRN or cost
+   container info, Gross/Net Weight, CBM, Marks), date bottom-left, signature + stamp bottom-right (the packing
+   list's own `signature_id` / `stamp_id` only — Phase 9a; none → line only). A carton group prints one Carton No
+   cell spanning its rows (`rowSpan`), one row per product. No batch, supplier, GRN or cost
 
 ### Approach: Puppeteer
 
@@ -1404,6 +1456,13 @@ All take `format=json\|xlsx\|pdf`, `dateFrom`/`dateTo`, `refresh=1`, `scope=all`
 - Page numbering for multi-page invoices
 - E-signature image bottom-right on commercial invoices, PIs and packing lists (`SignatureBlock` in `PdfLayout`,
   loaded as a data URI by `loadPdfSignature` in `pdf-documents.ts`); quotations have none
+- Company stamp (Phase 9a): printed **left of** the signature image, both on the signature line, stamp ≤ 110 px
+  (aspect kept) — stamp only → above the line; neither → line only. Loaded by `loadPdfStamp` (deleted stamps still
+  print). PI = `orders.stamp_id`, CI = `invoices.stamp_id` (from the PI at finalize), packing list = its own
+- **Advance payments (Phase 9a) — PI PDF only.** Under the total: one red row per payment "Less: Advance received
+  ({DD/MM/YYYY}, {reference})  -x" and a bold "Balance payable (US$)". The amount in words stays on the total. Never on
+  the CI (or its preview), QT or packing list — `check:pdf-leaks` fails on "Advance received" / "Less: Advance" /
+  "Balance payable" there (`src/lib/pdf-advance-check.ts`, with a self-test; the bare word "advance" in payment terms is fine)
 - **Never cost or supplier data** (§7.1), and no stock-receipt data (GRN number, supplier, received date) — build PDF data in `src/lib/pdf-documents.ts` with explicit columns; run `npm run check:pdf-leaks`
 
 ---
@@ -1434,7 +1493,9 @@ Manufacturers, Invoice Value. Features: 5-min cache, Excel/PDF export, owner cro
 
 | Feature | Notes |
 |---------|-------|
-| Packing Details | One per order (Packing page, before the invoice), carton ranges, item from the order, weights, CBM, packing formula |
+| Packing Details | One per order (Packing page, before the invoice), typed carton no., several products per carton, item from the order, weights, CBM, packing formula, own signature + stamp |
+| Company Stamp | Address seal per company (Phase 9a), left of the signature on PI / CI / packing list |
+| Advance Payments | Recorded on the PI (Phase 9a); "Less: Advance received" + "Balance payable" on the PI PDF only |
 | Invoice Parties | Consignee/Notify/Ordering — free-text per invoice |
 | E-Signature | Image upload (PNG/JPG) to Supabase, placed on PDF |
 | Quotation Rejection | Reject the quotation outright with a reason (PIs have no reject — edit or cancel instead) |

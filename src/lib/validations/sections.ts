@@ -24,8 +24,14 @@ const signatureSection = z.object({
   signatureId: z.uuid("Select a signature"),
 });
 
+/** PI only (Phase 9a): the company stamp, printed left of the signature; carried to the invoice at finalize. */
+const stampSection = z.object({
+  section: z.literal("stamp"),
+  stampId: z.uuid("Select a stamp"),
+});
+
 export const quotationSectionsSchema = z.discriminatedUnion("section", [bankSection, otherSection]);
-export const orderSectionsSchema = z.discriminatedUnion("section", [bankSection, otherSection, signatureSection]);
+export const orderSectionsSchema = z.discriminatedUnion("section", [bankSection, otherSection, signatureSection, stampSection]);
 export type QuotationSectionsInput = z.infer<typeof quotationSectionsSchema>;
 export type OrderSectionsInput = z.infer<typeof orderSectionsSchema>;
 export type DocumentSectionKind = OrderSectionsInput["section"];
@@ -33,3 +39,4 @@ export type DocumentSectionKind = OrderSectionsInput["section"];
 export const bankSectionSchema = bankSection;
 export const otherSectionSchema = otherSection;
 export const signatureSectionSchema = signatureSection;
+export const stampSectionSchema = stampSection;
