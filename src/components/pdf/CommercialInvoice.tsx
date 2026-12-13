@@ -7,6 +7,7 @@ import {
   money,
   PdfDocument,
   SignatureBlock,
+  StampBlock,
   type BankBlock,
   type PdfSignature,
   type PdfStamp,
@@ -53,7 +54,7 @@ export interface CommercialInvoiceData {
   showGenericName: boolean;
   bank: BankBlock | null;
   signature: PdfSignature | null;
-  /** Phase 9a: company stamp, printed left of the signature. */
+  /** Phase 9a: company stamp, printed in the centre of the footer row. */
   stamp: PdfStamp | null;
   /** Overrides the status watermark (the pre-invoice preview prints "PREVIEW"). */
   watermark?: string;
@@ -198,9 +199,9 @@ export function CommercialInvoice({
 
       <div className="footer-row">
         <div className="muted">Date: {docDate(data.createdAt)}</div>
+        <StampBlock stamp={data.stamp} />
         <SignatureBlock
           signature={data.signature}
-          stamp={data.stamp}
           text={`For ${company.name}`}
           fallbackLabel="Authorised signature"
         />

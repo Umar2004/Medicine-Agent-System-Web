@@ -1,4 +1,12 @@
-import { CompanyBrand, docDate, PdfDocument, SignatureBlock, type PdfSignature, type PdfStamp } from "@/components/pdf/PdfLayout";
+import {
+  CompanyBrand,
+  docDate,
+  PdfDocument,
+  SignatureBlock,
+  StampBlock,
+  type PdfSignature,
+  type PdfStamp,
+} from "@/components/pdf/PdfLayout";
 import type { CompanyProfile } from "@/lib/company-profile";
 
 /**
@@ -103,7 +111,8 @@ export function PackingList({ company, data }: { company: CompanyProfile; data: 
 
       <div className="footer-row">
         <div>{data.date ? docDate(data.date) : ""}</div>
-        <SignatureBlock signature={data.signature} stamp={data.stamp} text={`For ${company.name}`} />
+        <StampBlock stamp={data.stamp} />
+        <SignatureBlock signature={data.signature} text={`For ${company.name}`} />
       </div>
     </PdfDocument>
   );

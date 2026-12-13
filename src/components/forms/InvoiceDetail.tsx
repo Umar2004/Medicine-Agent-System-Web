@@ -654,9 +654,9 @@ export function InvoiceDetail({ id }: { id: string }) {
               )}
             </div>
 
-            {/* Phase 9a: company stamp, printed left of the signature (carried over from the PI at creation). */}
+            {/* Phase 9a: company stamp, printed centred in the footer (carried over from the PI at creation). */}
             <div className="space-y-2">
-              <div className="text-xs font-medium text-text-secondary">Company stamp (printed left of the signature)</div>
+              <div className="text-xs font-medium text-text-secondary">Company stamp (printed centred in the footer)</div>
               {inv.stamp && (!editable || formState.dirtyFields.stampId === undefined) && (
                 <div className="flex items-center gap-3 rounded-lg border bg-paper p-2">
                   <span className="text-sm">Current: {inv.stamp.label}</span>

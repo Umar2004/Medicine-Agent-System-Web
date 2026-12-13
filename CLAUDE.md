@@ -389,7 +389,7 @@ CREATE TABLE signatures (
   is_deleted        BOOLEAN DEFAULT FALSE
 );
 
-CREATE TABLE company_stamps (                  -- Phase 9a: company stamp (address seal), printed left of the signature
+CREATE TABLE company_stamps (                  -- Phase 9a: company stamp (address seal), printed centred in the footer row
   id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   company_id        UUID NOT NULL REFERENCES companies(id),   -- index company_stamps_company_idx
   label             TEXT NOT NULL,             -- e.g. 'Address seal'
@@ -1429,11 +1429,11 @@ Removed in Phase 9b: `/api/reports/manufacturers` (→ 404), `/api/reports/invoi
 
 1. **Quotation** — A4 Landscape (QT; only the sections switched on)
 2. **Proforma Invoice** — A4 Landscape (PI); the PI's e-signature image above the signature line when set (Phase 7d),
-   the company stamp left of it (Phase 9a); advance payments under the total (Phase 9a, below)
+   the company stamp centred in the footer row (Phase 9a); advance payments under the total (Phase 9a, below)
 3. **Invoice** (CI) — A4 Landscape, with parties + signature. Printed heading and UI name are just "INVOICE" / "Invoice"; internally it stays `commercial_invoice`
 4. **Packing List** — A4 Portrait, the client's sample layout (audit/08 §6.10): "PACKING LIST", the shipment reference
    centred bold underlined, Carton No · Description of Item · Packing Details, the summary (Total Number of Cartons +
-   container info, Gross/Net Weight, CBM, Marks), date bottom-left, signature + stamp bottom-right (the packing
+   container info, Gross/Net Weight, CBM, Marks), date bottom-left, stamp centred, signature bottom-right (the packing
    list's own `signature_id` / `stamp_id` only — Phase 9a; none → line only). A carton group prints one Carton No
    cell spanning its rows (`rowSpan`), one row per product. No batch, supplier, GRN or cost
 
@@ -1458,8 +1458,11 @@ Removed in Phase 9b: `/api/reports/manufacturers` (→ 404), `/api/reports/invoi
 - Page numbering for multi-page invoices
 - E-signature image bottom-right on commercial invoices, PIs and packing lists (`SignatureBlock` in `PdfLayout`,
   loaded as a data URI by `loadPdfSignature` in `pdf-documents.ts`); quotations have none
-- Company stamp (Phase 9a): printed **left of** the signature image, both on the signature line, stamp ≤ 110 px
-  (aspect kept) — stamp only → above the line; neither → line only. Loaded by `loadPdfStamp` (deleted stamps still
+- Company stamp (Phase 9a, repositioned 2026-12-13): printed **centred in the footer row**, separate from the
+  signature — the footer is a 3-column grid `1fr auto 1fr`: date | stamp (`StampBlock`: image only, no line or label,
+  max 250 × 100 px, aspect kept — the client's seal is a ~3:1 rectangle) | signature block (image above the line, line
+  only without one). No stamp → empty centre cell. The PI shows the footer row when its signature section is on or a
+  stamp is set (signature off → empty right cell); the QT never prints a stamp. Loaded by `loadPdfStamp` (deleted stamps still
   print). PI = `orders.stamp_id`, CI = `invoices.stamp_id` (from the PI at finalize), packing list = its own
 - **Advance payments (Phase 9a) — PI PDF only.** Under the total: one red row per payment "Less: Advance received
   ({DD/MM/YYYY}, {reference})  -x" and a bold "Balance payable (US$)". The amount in words stays on the total. Never on
@@ -1504,7 +1507,7 @@ time-series bucketing, rows that open their document (`href`).
 | Feature | Notes |
 |---------|-------|
 | Packing Details | One per order (Packing page, before the invoice), typed carton no., several products per carton, item from the order, weights, CBM, packing formula, own signature + stamp |
-| Company Stamp | Address seal per company (Phase 9a), left of the signature on PI / CI / packing list |
+| Company Stamp | Address seal per company (Phase 9a), centred in the footer of the PI / CI / packing list |
 | Advance Payments | Recorded on the PI (Phase 9a); "Less: Advance received" + "Balance payable" on the PI PDF only |
 | Invoice Parties | Consignee/Notify/Ordering — free-text per invoice |
 | E-Signature | Image upload (PNG/JPG) to Supabase, placed on PDF |

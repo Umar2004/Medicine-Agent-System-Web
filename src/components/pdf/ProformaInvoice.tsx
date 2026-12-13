@@ -7,6 +7,7 @@ import {
   money,
   PdfDocument,
   SignatureBlock,
+  StampBlock,
   type BankBlock,
   type PdfSignature,
   type PdfStamp,
@@ -72,7 +73,7 @@ export interface ProformaData {
   bank: BankBlock | null;
   /** PI only (Phase 7d): the PI's e-signature, printed above the line. Quotations have none. */
   signature?: PdfSignature | null;
-  /** PI only (Phase 9a): the company stamp, printed left of the signature. */
+  /** PI only (Phase 9a): the company stamp, printed in the centre of the footer row. */
   stamp?: PdfStamp | null;
   /**
    * PI only (Phase 9a): advance payments received, printed under the total as red "Less" rows and a bold
@@ -94,6 +95,7 @@ const KINDS = {
     docTitle: "Quotation",
     closing: "This quotation is an offer only and is not an invoice. Prices are subject to confirmation.",
     signature: false,
+    stamp: false,
     advances: false,
   },
   proforma: {
@@ -101,6 +103,7 @@ const KINDS = {
     docTitle: "Proforma",
     closing: "Thank you for your business. This proforma invoice is not a final invoice.",
     signature: true,
+    stamp: true, // Phase 9a: centre of the footer row
     advances: true, // Phase 9a: advance payments print on the PI only
   },
 } as const;
@@ -120,6 +123,7 @@ export function PriceDocument({
   data: ProformaData;
 }) {
   const k = KINDS[kind];
+  const stamp = k.stamp ? (data.stamp ?? null) : null;
   const advances = data.advances ?? [];
   const goods = data.items.reduce((s, i) => s + i.totalUsd, 0);
   const charges = data.airFreight;
@@ -265,15 +269,19 @@ export function PriceDocument({
         </div>
       )}
 
-      {k.signature && (
+      {(k.signature || stamp) && (
         <div className="footer-row">
           <div className="muted">Date: {docDate(data.createdAt)}</div>
-          <SignatureBlock
-            signature={data.signature}
-            stamp={data.stamp}
-            text={`For ${company.name}`}
-            fallbackLabel="Authorised signature"
-          />
+          <StampBlock stamp={stamp} />
+          {k.signature ? (
+            <SignatureBlock
+              signature={data.signature}
+              text={`For ${company.name}`}
+              fallbackLabel="Authorised signature"
+            />
+          ) : (
+            <div />
+          )}
         </div>
       )}
 

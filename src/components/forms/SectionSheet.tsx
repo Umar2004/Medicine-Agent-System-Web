@@ -233,7 +233,7 @@ function SignatureForm({ open, onOpenChange, description, isPending, onSave, cur
   );
 }
 
-/** Phase 9a: the company stamp, printed left of the signature (carried to the invoice at finalize). */
+/** Phase 9a: the company stamp, printed centred in the footer (carried to the invoice at finalize). */
 function StampForm({ open, onOpenChange, description, isPending, onSave, current }: FormProps) {
   const defaults = (): z.input<typeof stampSectionSchema> => ({ section: "stamp", stampId: current.stampId ?? "" });
   const { control, handleSubmit, reset, formState } = useForm<z.input<typeof stampSectionSchema>, unknown, z.output<typeof stampSectionSchema>>({
@@ -250,7 +250,7 @@ function StampForm({ open, onOpenChange, description, isPending, onSave, current
       open={open}
       onOpenChange={onOpenChange}
       title={current.stampId ? "Company stamp" : "Add company stamp"}
-      description={`${description} The stamp is printed left of the signature, here and on the invoice.`}
+      description={`${description} The stamp is printed centred in the footer, here and on the invoice.`}
       formId="section-stamp-form"
       onSubmit={handleSubmit(onSave)}
       submitLabel="Save stamp"

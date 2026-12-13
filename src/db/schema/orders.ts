@@ -68,7 +68,7 @@ export const orders = appSchema.table(
     orderingCountry: text("ordering_country"),
     orderingPhone: text("ordering_phone"),
     signatureId: uuid("signature_id").references(() => signatures.id),
-    /** Phase 9a: company stamp printed left of the signature (PI PDF; copied to the CI at finalize). */
+    /** Phase 9a: company stamp printed centred in the footer (PI PDF; copied to the CI at finalize). */
     stampId: uuid("stamp_id").references(() => companyStamps.id),
     bankDetailId: uuid("bank_detail_id").references(() => companyBankDetails.id, { onDelete: "set null" }),
     rejectionReason: text("rejection_reason"),

@@ -464,7 +464,7 @@ export interface OrderDetail {
   signatureId: string | null;
   /** The selected e-signature (label only; the image is loaded by the PDF routes). */
   signature: { id: string; label: string } | null;
-  /** Phase 9a: company stamp printed left of the signature (carried to the CI at finalize). */
+  /** Phase 9a: company stamp printed centred in the footer (carried to the CI at finalize). */
   stampId: string | null;
   stamp: { id: string; label: string } | null;
   /** Phase 9a: advance payments (PI PDF only). */
@@ -718,7 +718,7 @@ export interface InvoiceDetail {
   customer: { id: string; code: string; name: string; businessName: string | null } | null;
   bank: BankSummary | null;
   signature: { id: string; label: string; userId: string; url: string | null } | null;
-  /** Phase 9a: company stamp printed left of the signature. */
+  /** Phase 9a: company stamp printed centred in the footer. */
   stampId: string | null;
   stamp: { id: string; label: string } | null;
   items: InvoiceItemDetail[];

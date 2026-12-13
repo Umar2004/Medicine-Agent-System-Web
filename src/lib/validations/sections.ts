@@ -24,7 +24,7 @@ const signatureSection = z.object({
   signatureId: z.uuid("Select a signature"),
 });
 
-/** PI only (Phase 9a): the company stamp, printed left of the signature; carried to the invoice at finalize. */
+/** PI only (Phase 9a): the company stamp, printed centred in the footer; carried to the invoice at finalize. */
 const stampSection = z.object({
   section: z.literal("stamp"),
   stampId: z.uuid("Select a stamp"),

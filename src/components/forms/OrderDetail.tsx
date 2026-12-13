@@ -670,7 +670,7 @@ export function OrderDetail({ id }: { id: string }) {
                 <span className="font-medium">Company stamp</span>
                 <span className="text-text-secondary">
                   {o.stampId
-                    ? `${o.stamp?.label ?? "Selected"} — printed left of the signature.`
+                    ? `${o.stamp?.label ?? "Selected"} — printed centred in the footer.`
                     : "None yet — it can also be picked on the invoice."}
                 </span>
               </span>

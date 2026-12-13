@@ -168,7 +168,7 @@ export function StampPicker({
             {upload.isPending ? <Loader2 className="animate-spin" /> : <Upload />}
             Upload PNG/JPG
           </Button>
-          <p className="w-full text-xs text-text-muted">Max 1 MB. A transparent PNG prints best (printed up to 110 px wide).</p>
+          <p className="w-full text-xs text-text-muted">Max 1 MB. A transparent PNG prints best (printed up to 250 × 100 px; a wide address seal reads best).</p>
         </div>
       )}
     </div>

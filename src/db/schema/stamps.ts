@@ -4,7 +4,7 @@ import { companies } from "./companies";
 import { users } from "./users";
 
 /**
- * Phase 9a: the company stamp (address seal), printed left of the e-signature on PI / CI / packing-list PDFs.
+ * Phase 9a: the company stamp (address seal), printed centred in the footer on PI / CI / packing-list PDFs.
  * Belongs to the **company** (every user of it may pick it), unlike signatures (own only). Upload / delete:
  * owner and admin only. Soft delete — documents already stamped keep pointing at the image.
  */

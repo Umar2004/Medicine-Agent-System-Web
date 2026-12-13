@@ -167,7 +167,7 @@ export async function proformaPdf(id: string, companyId: string | null): Promise
         notes: order.notes,
         bank: order.bank,
         signature, // Phase 7d: printed above the line, as on the CI
-        stamp, // Phase 9a: left of the signature
+        stamp, // Phase 9a: centre of the footer row
         // Phase 9a: advances print on the PI only (never the CI, QT or packing list). Amount in words stays on the total.
         advances: order.advancePayments.map((a) => ({ receivedOn: a.receivedOn, reference: a.reference, amountUsd: a.amountUsd })),
         balancePayableUsd: order.balancePayableUsd,
