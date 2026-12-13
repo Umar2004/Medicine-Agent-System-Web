@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { PackingListsTable, type PackingState, type PackingStockFilter } from "@/components/tables/PackingListsTable";
+import { PackingListsTable, type PackingState } from "@/components/tables/PackingListsTable";
 
 // Kept here: a server page can't read values exported from a client module.
 const PACKING_STATES: readonly PackingState[] = ["all", "to_pack", "packed", "invoiced", "completed"];
@@ -13,6 +13,6 @@ export default async function PackingPage({
 }) {
   const sp = await searchParams;
   const state = PACKING_STATES.find((s) => s === sp.state) ?? "all";
-  const stock: PackingStockFilter = sp.stock === "short" || sp.stock === "ready" ? sp.stock : "";
-  return <PackingListsTable initialState={state} initialStock={stock} />;
+  // Phase 9b: the old `?stock=short|ready` dashboard links are ignored (plain state filter only).
+  return <PackingListsTable initialState={state} />;
 }

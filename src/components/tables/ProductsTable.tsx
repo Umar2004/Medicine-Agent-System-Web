@@ -12,23 +12,20 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { SearchInput } from "@/components/shared/SearchInput";
 import { StockBadge } from "@/components/shared/StockBadge";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePermissions } from "@/hooks/use-permissions";
 import { confirmDanger, showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
 import type { Product } from "@/types/entities";
 
-/** `initialLowStock`: opened from the dashboard's "Low stock products" (`/products?lowStock=1`, Phase 8). */
-export function ProductsTable({ initialLowStock = false }: { initialLowStock?: boolean }) {
+/** Phase 9b: no "Low stock only" filter / badge (client review 2026-12-11). */
+export function ProductsTable() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { can } = usePermissions();
   const canManage = can("manage_products");
 
   const [search, setSearch] = useState("");
-  const [lowStock, setLowStock] = useState(initialLowStock);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [sorting, setSorting] = useState<SortingState>([{ id: "productNumber", desc: false }]);
@@ -37,7 +34,7 @@ export function ProductsTable({ initialLowStock = false }: { initialLowStock?: b
 
   const sort = sorting[0];
   const query = useQuery({
-    queryKey: ["products", { search, page, pageSize, sortBy: sort?.id, desc: sort?.desc, lowStock }],
+    queryKey: ["products", { search, page, pageSize, sortBy: sort?.id, desc: sort?.desc }],
     queryFn: () =>
       api.list<Product>("/api/products", {
         search,
@@ -45,7 +42,6 @@ export function ProductsTable({ initialLowStock = false }: { initialLowStock?: b
         pageSize,
         sortBy: sort?.id,
         sortDir: sort?.desc ? "desc" : "asc",
-        lowStock: lowStock ? 1 : "",
       }),
     placeholderData: keepPreviousData,
   });
@@ -124,7 +120,7 @@ export function ProductsTable({ initialLowStock = false }: { initialLowStock?: b
                 {row.original.unbatchedStock.toLocaleString()} unbatched
               </span>
             )}
-            <StockBadge totalStock={row.original.totalStock} threshold={row.original.lowStockThreshold} />
+            <StockBadge totalStock={row.original.totalStock} />
           </div>
         ),
       },
@@ -187,19 +183,6 @@ export function ProductsTable({ initialLowStock = false }: { initialLowStock?: b
 
       <div className="flex flex-wrap items-center gap-4">
         <SearchInput onSearch={handleSearch} placeholder="Search brand, generic name or number…" />
-        <div className="flex items-center gap-2">
-          <Switch
-            id="low-stock-only"
-            checked={lowStock}
-            onCheckedChange={(v) => {
-              setLowStock(v);
-              setPage(1);
-            }}
-          />
-          <Label htmlFor="low-stock-only" className="text-sm font-normal">
-            Low stock only
-          </Label>
-        </div>
       </div>
 
       {query.isError ? (

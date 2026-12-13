@@ -171,7 +171,7 @@ export function ProductDetail({ id }: { id: string }) {
                 value={
                   <span className="flex items-center gap-2">
                     <span className="font-mono text-lg">{p.totalStock.toLocaleString()}</span>
-                    <StockBadge totalStock={p.totalStock} threshold={p.lowStockThreshold} />
+                    <StockBadge totalStock={p.totalStock} />
                   </span>
                 }
               />
@@ -179,7 +179,6 @@ export function ProductDetail({ id }: { id: string }) {
                 <Detail label="Received, not yet batched" value={p.unbatchedStock.toLocaleString()} mono />
                 <Detail label="In batches" value={p.batchStock.toLocaleString()} mono />
               </div>
-              <Detail label="Low stock threshold" value={p.lowStockThreshold.toLocaleString()} mono />
               <Detail label="Batches" value={p.batchCount.toLocaleString()} mono />
             </dl>
           </CardContent>

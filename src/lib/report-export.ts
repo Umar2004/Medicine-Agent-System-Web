@@ -17,7 +17,7 @@ function cellValue(value: string | number | null, kind: ValueKind): string | num
 }
 
 /** What reportToXlsx needs — a report, or any list exported the same way (e.g. stock receipts). */
-export type XlsxSheet = Pick<ReportResult, "title" | "subtitle" | "generatedAt" | "summary" | "columns" | "rows">;
+export type XlsxSheet = Pick<ReportResult, "title" | "subtitle" | "generatedAt" | "summary" | "columns" | "rows" | "note">;
 
 /** ExcelJS workbook: title, summary block, styled header row with filters, typed number formats. */
 export async function reportToXlsx(report: XlsxSheet): Promise<Uint8Array> {
@@ -59,6 +59,11 @@ export async function reportToXlsx(report: XlsxSheet): Promise<Uint8Array> {
       if (fmt) row.getCell(i + 1).numFmt = fmt;
     });
   }
+  // Phase 9b: footnote under the table (e.g. "Values are goods only …"). Exports always carry every row.
+  if (report.note) {
+    ws.addRow([]);
+    ws.addRow([report.note]).font = { italic: true, color: { argb: "FF64748B" } };
+  }
   ws.autoFilter = {
     from: { row: headerRowNumber, column: 1 },
     to: { row: headerRowNumber, column: report.columns.length },
@@ -97,5 +102,6 @@ export function reportToPdfData(report: ReportResult): ReportPdfData {
     summary: report.summary.map((s) => ({ label: s.label, value: display(s.value, s.kind) })),
     columns: report.columns.map((c) => ({ header: c.header, numeric: c.kind === "number" || c.kind === "usd" || c.kind === "lkr" || c.kind === "percent" })),
     rows: report.rows.map((r) => report.columns.map((c) => display(r[c.key], c.kind))),
+    note: report.note,
   };
 }

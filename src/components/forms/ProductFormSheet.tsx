@@ -255,22 +255,8 @@ export function ProductFormSheet({
             </FormField>
           </div>
 
-          <FormField
-            label="Low stock threshold"
-            htmlFor="lowStockThreshold"
-            error={errors.lowStockThreshold?.message}
-            hint="Alert when total stock across all batches falls below this."
-            required
-          >
-            <Input
-              id="lowStockThreshold"
-              type="number"
-              min={0}
-              step={1}
-              className="font-mono"
-              {...register("lowStockThreshold", { valueAsNumber: true })}
-            />
-          </FormField>
+          {/* Phase 9b: the low-stock threshold field is hidden. The value is kept as it is (100 for a new product) and
+              still sent, so the DB column and the API stay unchanged. */}
         </form>
 
         <SheetFooter className="flex-row justify-end border-t">

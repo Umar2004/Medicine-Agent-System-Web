@@ -3,11 +3,7 @@ import { ProductsTable } from "@/components/tables/ProductsTable";
 
 export const metadata: Metadata = { title: "Products" };
 
-export default async function ProductsPage({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
-  const sp = await searchParams;
-  return <ProductsTable initialLowStock={sp.lowStock === "1"} />;
+// Phase 9b: the "Low stock only" filter is gone — an old `/products?lowStock=1` link opens the plain list.
+export default function ProductsPage() {
+  return <ProductsTable />;
 }

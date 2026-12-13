@@ -12,11 +12,7 @@ export default async function StockReceiptsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
-  return (
-    <StockReceiptsTable
-      initialProductId={uuidParam(sp.productId)}
-      initialUnbatched={sp.unbatched === "1"}
-      initialCostMissing={sp.costMissing === "1"}
-    />
-  );
+  // Phase 9b: the dashboard deep links `?unbatched=1` / `?costMissing=1` are gone (their tiles were removed); the
+  // on-page "Has unbatched stock" / "Cost missing" switches stay.
+  return <StockReceiptsTable initialProductId={uuidParam(sp.productId)} />;
 }

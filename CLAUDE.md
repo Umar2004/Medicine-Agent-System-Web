@@ -422,7 +422,7 @@ CREATE TABLE products (
   manufacturer_id       UUID REFERENCES manufacturers(id),
   unit                  TEXT,                   -- '28''s', '100''s', etc.
   country               TEXT,                   -- Country of origin
-  low_stock_threshold   INTEGER DEFAULT 100,    -- Configurable PER product
+  low_stock_threshold   INTEGER DEFAULT 100,    -- Per product. Phase 9b: no longer shown or edited (field hidden); kept
   created_at            TIMESTAMPTZ DEFAULT NOW(),
   updated_at            TIMESTAMPTZ DEFAULT NOW(),
   is_deleted            BOOLEAN DEFAULT FALSE
@@ -957,7 +957,8 @@ COST (what we pay, LKR) is entered at RECEIVING (Phase 6, audit/08 §13.4) — i
            manual_cost_price (its type is used when no intake has a cost). Recomputed on packing (applyBatchAssignment) and on a cost edit
            (recomputeBatchCosts in src/lib/stock-receipts.ts). Batches without intakes keep their legacy cost.
   Invoice ── finalize copies the batch cost to invoice_items.supplier_price_lkr / cost_price_type (snapshot: later
-             delivery cost edits don't change it). Not shown on the CI page (Phase 7b) — kept for the reports (Phase 8).
+             delivery cost edits don't change it). Not shown on the CI page (Phase 7b) nor in any report since Phase 9b
+             (profit reporting removed) — kept in the DB.
 
 NO customer-level pricing table exists.
 ```
@@ -1027,8 +1028,8 @@ PACKING (Phase 7)           /orders/[id]/packing — between Confirm and Invoice
      saving deducts stock → "Packed". After both: "Packed — create the invoice".
   - Finalize links the list to the CI; an empty or default reference (AIR SHIPMENT {PI no. or an earlier CI
     no.}) becomes AIR SHIPMENT {CI no.}; a typed one is kept (attachPackingListToInvoice).
-  - Sidebar "Packing" lists orders from confirmed on by state (To pack · Packed · Invoiced · Completed); "To pack"
-    splits into Waiting for stock / Ready to pack (`?state=to_pack&stock=short|ready`, Phase 8).
+  - Sidebar "Packing" lists orders from confirmed on by state (To pack · Packed · Invoiced · Completed); a confirmed
+    order short of stock carries a "Waiting for stock" badge (the Phase 8 `?stock=short|ready` split was removed in 9b).
 ```
 
 **Pipeline UI:** `PipelineProgress` (QT, PI, packing and CI pages) shows the five steps
@@ -1112,15 +1113,16 @@ receiptId }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one trans
   expired / zero-stock) and `received` (`{ total, receipts }`: open deliveries — receipt id, received date, supplier,
   remaining — oldest first; no GRN number or cost)
 
-### 7.9 Low Stock Threshold
+### 7.9 Product Stock (low-stock threshold retired in Phase 9b)
 
 - **Product stock = unbatched + batch stock**: `stock_receipts.quantity_remaining` (not deleted) + `product_batches.stock_quantity`
   (not deleted). Always use the helpers in `src/lib/products.ts` (`productStockSql`, `unbatchedStockSql`,
   `batchStockSql`) — never sum batches alone. Product list/detail show the split (tooltip / Stock card)
-- Compare **product total stock** against the product's threshold
-- Alert shown on dashboard and product list (`/products?lowStock=1` = the dashboard count)
+- Phase 9b (client review 2026-12-11): no low-stock tile, chart, filter, badge or threshold field. `StockBadge` shows
+  Out of stock / In stock only. The column `products.low_stock_threshold` stays; still read by the inventory report's
+  status, the warnings after saving batches (`assign-batches` → `lowStock`) and `valid-batches` (see phase-9b report)
 - **Short of stock** (an order): per product, Σ ordered on the order > product stock — `orderShortOfStockSql` in
-  `src/lib/products.ts`; the PI's "Stock for this order" card, the dashboard and the Packing filter use the same rule
+  `src/lib/products.ts`; the PI's "Stock for this order" card and the Packing list's "Waiting for stock" badge
 
 ### 7.10 Deletion & Cancellation
 
@@ -1272,7 +1274,7 @@ company-less event (Phase 8b).
 ### Products (SHARED)
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/products` | List (paginated, search; `lowStock=1` = stock below threshold, §7.9) |
+| GET | `/api/products` | List (paginated, search; the `lowStock` filter was removed in Phase 9b and is ignored) |
 | GET/POST/PUT/DELETE | `/api/products/[id]` | CRUD |
 | GET | `/api/products/[id]/valid-batches` | Packing data: usable batches (active, in stock, not expired) + `knownBatches` (all) + `received` (open deliveries, oldest first) |
 | GET | `/api/products/[id]/best-supplier-price` | Best supplier price |
@@ -1290,7 +1292,7 @@ company-less event (Phase 8b).
 ### Stock Receipts (SHARED) — Phase 4
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/stock-receipts` | List (productId, supplierId, dateFrom/dateTo, `unbatched=1`, `costMissing=1`, search; `format=xlsx` exports). Cost fields + `costMissing` only with `manage_cost_prices` |
+| GET | `/api/stock-receipts` | List (productId, supplierId, dateFrom/dateTo, `unbatched=1`, `costMissing=1` — the page's own switches; the dashboard deep links were removed in 9b — search; `format=xlsx` exports). Cost fields + `costMissing` only with `manage_cost_prices` |
 | POST | `/api/stock-receipts` | Receive a delivery: `{ supplierId, receivedAt, notes, rows[{productId, quantity, costPriceLkr, costPriceType}] }` (cost + type required with `manage_cost_prices`, ignored without) → one `GRN-` receipt per row, one transaction (`receive_stock`). No order field: receipts are not linked to orders (stock is shared; drawn oldest-first at packing). The sheet shows per product "Needed" = ordered on all confirmed PIs − stock on hand |
 | GET/PUT/DELETE | `/api/stock-receipts/[id]` | Detail (+ `usedFor`: batches made from it, from `batch_intakes`) / edit (drawn: date + note only; not the cost) / soft-delete (undrawn only; removes its price history row) |
 | PUT | `/api/stock-receipts/[id]/cost` | Set or clear the cost per unit + type at any time (`manage_cost_prices`): updates the price history row and the cost of every batch fed from it; audited `StockReceiptUpdated` with old/new cost |
@@ -1369,7 +1371,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 ### Packing Lists (COMPANY-SCOPED)
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/packing-lists?state=all\|to_pack\|packed\|invoiced\|completed&stock=short\|ready&orderId=&search=` | One row per order from `confirmed` on, with its packing list and live CI (Packing page list); `stock` = confirmed orders short of stock / ready (§7.9); rows carry `stockShort` |
+| GET | `/api/packing-lists?state=all\|to_pack\|packed\|invoiced\|completed&orderId=&search=` | One row per order from `confirmed` on, with its packing list and live CI (Packing page list); rows carry `stockShort` (badge, §7.9). `stock=` was removed in 9b and is ignored |
 | POST | `/api/packing-lists` | Create for an order (`{ orderId, … }`): one per order, order `confirmed` / `batch_assigned` / `invoiced`; line products must be on the order |
 | GET/PUT/DELETE | `/api/packing-lists/[id]` | Detail / update / hard delete — blocked once the order is completed or cancelled; every update audited |
 | PATCH | `/api/packing-lists/[id]` | Phase 9a: `{ signatureId?, stampId? }` (`null` removes; own signature / live company stamp) — the list's own e-signature and stamp; same permission and status rule as update; audited `PackingListUpdated` |
@@ -1378,7 +1380,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 ### Dashboard
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/dashboard` | KPIs + chart data (Phase 8 KPIs: waiting for stock, ready to pack, packed not invoiced, unbatched stock, deliveries without cost — each tile links to its filtered list) |
+| GET | `/api/dashboard` | KPIs + chart data. Phase 9b tiles: Sales this month (goods value — Σ invoice line totals, no air freight / handling & documentation; same as the reports) · Quotations today · PIs awaiting confirmation · Batches near expiry; charts: 12-month sales (goods), top products; lists: recent orders, expiring soon. The six Phase 8 packing/stock tiles and the low-stock chart were removed (client review 2026-12-11) |
 
 ### Reports
 | Method | Route | Description |
@@ -1386,13 +1388,13 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET | `/api/reports/inventory` | Inventory report |
 | GET | `/api/reports/expiry` | Expiry report |
 | GET | `/api/reports/receiving` | Stock receiving report (`supplierId`, `productId`, dates) |
-| GET | `/api/reports/orders` | Orders/sales report — optional `usdLkrRate` adds the LKR cost/profit columns |
-| GET | `/api/reports/customers` | Customer report |
-| GET | `/api/reports/manufacturers` | Manufacturer report |
-| GET | `/api/reports/invoice-value` | Invoice value report — optional `usdLkrRate` adds the LKR cost/profit columns |
-| GET | `/api/reports/invoice-profit/[id]?usdLkrRate=` | Per-line cost / revenue / profit of one invoice (report drill-down) |
+| GET | `/api/reports/suppliers` | Supplier report (Phase 9b; `supplierId`, dates) — shared |
+| GET | `/api/reports/orders` | Orders/sales report — value = goods |
+| GET | `/api/reports/customers` | Customer report (`customerId` = one customer's QT / PI / invoices + advances) |
+| GET | `/api/reports/invoice-value` | Invoice value report — value = goods |
 
 All take `format=json\|xlsx\|pdf`, `dateFrom`/`dateTo`, `refresh=1`, `scope=all` (admin); `view_reports`.
+Removed in Phase 9b: `/api/reports/manufacturers` (→ 404), `/api/reports/invoice-profit/[id]` and the `usdLkrRate` param.
 
 ### Audit Log
 | Method | Route | Description |
@@ -1469,21 +1471,29 @@ All take `format=json\|xlsx\|pdf`, `dateFrom`/`dateTo`, `refresh=1`, `scope=all`
 
 ## 11. REPORTS
 
-7 types (`src/lib/reports.ts`, `/reports`, `view_reports`): Inventory, Expiry, Stock receiving, Orders, Customers,
-Manufacturers, Invoice Value. Features: 5-min cache, Excel/PDF export, owner cross-company view, time-series bucketing.
+7 types (`src/lib/reports.ts`, `/reports`, `view_reports`): Inventory, Expiry, Stock receiving, Suppliers, Orders,
+Customers, Invoice Value. Features: 5-min cache, Excel/PDF export (always every row), owner cross-company view,
+time-series bucketing, rows that open their document (`href`).
 
-**Cost & profit (Phase 8)** — the Reports page is the only place that shows invoice cost and profit:
-- **USD → LKR rate** typed in the toolbar, **optional**; not stored; sent as `?usdLkrRate=`; part of the cache key;
-  printed in the subtitle ("Rate used: 1 USD = 299.50 LKR"), so in the Excel/PDF header. Without it Orders and Invoice
-  value show their USD columns (incl. Goods) only, with the note "Enter the USD → LKR rate to see cost and profit".
-- **Orders / Invoice value** (with a rate): Goods (USD), Cost (LKR) = Σ `invoice_items.supplier_price_lkr × qty` (the batch cost
-  snapshot at invoice creation, §7.1), Revenue (LKR) = goods USD × rate, Profit, Margin %, Lines without cost (counted at
-  zero cost and flagged "profit overstated"). Freight is left out of revenue (no recorded cost). Orders use their live
-  CI (none → "—"); cancelled invoices are listed without cost and left out of the totals.
-- **Drill-down** (with a rate): clicking an invoiced row opens `InvoiceProfitSheet` (`/api/reports/invoice-profit/[id]`), per line.
+**Phase 9b (client review 2026-12-11)**
+- **No profit, no USD → LKR rate.** Revenue/profit tracking is not needed (see §17). LKR **cost** stays only as stock
+  valuation: inventory value at cost, expiry value at risk, receiving cost, supplier prices.
+- **Goods value everywhere.** Every invoice / order / quotation value in the reports is Σ line totals (USD) — no air
+  freight, handling & documentation — and carries the footnote "Values are goods only — excludes air freight,
+  handling & documentation charges" (`GOODS_NOTE`, also in the exports). The dashboard's Sales this month and 12-month
+  trend use the same figure.
+- **Paging** on screen: 10 rows per page by default, Rows per page 10 / 25 / 50 / 100 (remembered per user in
+  localStorage `reports.pageSize.{userId}`), Page x of y + Prev/Next, back to page 1 when the report or a filter
+  changes. Exports are not paged.
 - **Stock receiving**: one row per delivery (GRN, supplier, product, received / drawn / unbatched, Used for = PIs its
-  batches were packed for, cost); same rows and date rule as the Stock Receiving page. No "for an order" column (old
-  order links stay in the delivery detail).
+  batches were packed for, cost); same rows and date rule as the Stock Receiving page.
+- **Suppliers** (shared): one row per supplier × product over the deliveries received in the period — Last price / unit
+  (latest costed delivery) + price type, Lowest, Highest, Deliveries, Units received, Last received on. Supplier filter
+  (one supplier → named in the subtitle, Supplier column hidden). Chart: units by supplier (top 10).
+- **Customers**: all customers → Quotations, Orders (PI), Invoices, Invoiced (goods), Last order. One customer
+  (`customerId`, must be in the scope) → Quotations / PIs / Invoices / Invoiced value / "Advance received (PIs, in
+  period)" = Σ `order_advance_payments` received in the period on its orders that are not deleted or cancelled, and a
+  table of its QT / PI / invoices (date, type, number, status, goods value, linked invoice / PI); chart by month.
 - **Inventory**: stock = batch stock + unbatched; value at actual cost = batch stock × batch cost + unbatched × its
   delivery's cost; units without a cost are counted and left out of the value.
 
@@ -1504,9 +1514,8 @@ Manufacturers, Invoice Value. Features: 5-min cache, Excel/PDF export, owner cro
 | Password Reset (admin) | Admin resets user password |
 | User Deactivation | Temporary disable + permanent delete |
 | Last Login Tracking | Timestamp on user record |
-| Monthly Sales KPI | Total sales of month on dashboard |
+| Monthly Sales KPI | Goods sales of the month on dashboard (Phase 9b: no freight / handling & documentation) |
 | Top Products KPI | Top selling products on dashboard |
-| Per-Product Low Stock | Configurable threshold (not hardcoded 100) |
 | C&F in Quotation | Available at quotation stage too |
 
 ---
@@ -1583,3 +1592,6 @@ interface PaginatedResponse<T> {
 | Quotation expiry | Not needed |
 | Offline mode | Not needed for web |
 | Email integration | Later phase |
+| Revenue / profit tracking | Not needed (client review 2026-12-11): profit columns, USD → LKR rate and the profit drill-down removed in Phase 9b — don't add them again |
+| Low-stock alerts | Not needed (client review 2026-12-11): tile, chart, filter, badge and threshold field removed in Phase 9b (column kept) |
+| Manufacturer report | Replaced by the Supplier report in Phase 9b |

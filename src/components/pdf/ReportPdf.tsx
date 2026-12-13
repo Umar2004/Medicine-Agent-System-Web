@@ -7,6 +7,8 @@ export interface ReportPdfData {
   summary: { label: string; value: string }[];
   columns: { header: string; numeric?: boolean }[];
   rows: string[][];
+  /** Footnote under the table (Phase 9b). */
+  note?: string;
 }
 
 /** Generic tabular report export (CLAUDE.md §11: Excel/PDF export). */
@@ -54,6 +56,7 @@ export function ReportPdf({ data }: { data: ReportPdfData }) {
           ))}
         </tbody>
       </table>
+      {data.note && <p className="muted">{data.note}</p>}
     </PdfDocument>
   );
 }
