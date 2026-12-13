@@ -8,7 +8,7 @@ import { getRequestMeta } from "@/lib/request-meta";
 import { stampManageCompany } from "@/lib/stamps";
 
 /**
- * Soft delete (owner / admin only; `?companyId=` = the company being edited, required — follow-up 2). The stamp leaves the picker, but documents that already carry it keep printing it
+ * Soft delete (owner only; `?companyId=` = the company being edited, required — follow-up 2). The stamp leaves the picker, but documents that already carry it keep printing it
  * (the PDF loader does not filter deleted stamps), as with signatures.
  */
 export const DELETE = handler<{ id: string }>(async (req, { params }) => {

@@ -398,7 +398,7 @@ CREATE TABLE company_stamps (                  -- Phase 9a: company stamp (addre
   created_at        TIMESTAMPTZ DEFAULT NOW(),
   is_deleted        BOOLEAN DEFAULT FALSE
   -- Belongs to the COMPANY (unlike signatures): every user of the company may pick it. Managed in the company form on
-  -- the Companies page (CompanyStampsManager, follow-up 2): owner (any company) / admin (assigned companies) only.
+  -- the Companies page (CompanyStampsManager, follow-up 2): OWNER only (client decision 2026-12-13).
   -- Soft-deleted stamps leave the picker but still print where already used.
 );
 
@@ -915,7 +915,7 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
   Receive-stock sheet (`POST /api/suppliers` accepts `manage_suppliers` **or** `receive_stock`). Reading receipts needs
   one of the `/stock-receipts`, `/products` or `/orders` modules. Receipts are not linked to orders (an old row's
   link is shown only to users with access to that order's company).
-- **Actions without a dedicated key:** companies & roles = owner only; signatures = any user (own signatures only); company stamps = pick: any user of the company, upload / delete: owner (any company) or admin (assigned companies), in Companies → edit company (Phase 9a); advance payments on a PI = `manage_proforma_invoices` or `manage_orders` (Phase 9a); supplier price comparison = `manage_suppliers` or `view_reports`
+- **Actions without a dedicated key:** companies & roles = owner only; signatures = any user (own signatures only); company stamps = pick: any user of the company, upload / delete: owner only, in Companies → edit company (Phase 9a; client decision 2026-12-13); advance payments on a PI = `manage_proforma_invoices` or `manage_orders` (Phase 9a); supplier price comparison = `manage_suppliers` or `view_reports`
 
 **2. Dashboard Module Permissions** (DB via `role_permissions` junction table):
 - Controls sidebar visibility per role
@@ -925,7 +925,7 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 
 | Role | Description |
 |------|------------|
-| `owner` | Full access, all companies, user management |
+| `owner` | Full access, all companies, user management, companies (incl. logo and company stamps) |
 | `admin` | Near-full access within assigned companies |
 | `manager` | Quotations, PIs (incl. confirming), commercial invoices, customers |
 | `office_staff` | Day-to-day quotations and PIs (create/send), customers, typing deliveries into Receive stock (with cost) |
@@ -1420,13 +1420,13 @@ Removed in Phase 9b: `/api/reports/manufacturers` (→ 404), `/api/reports/invoi
 | Method | Route | Description |
 |--------|-------|-------------|
 | GET | `/api/stamps?companyId=` | A company's stamps (not deleted). `companyId` = the company being edited (Companies page; access checked), omitted = the selected company (document pickers) — any user with access to it |
-| POST | `/api/stamps/upload?companyId=` | Upload PNG/JPG ≤ 1 MB to `stamps/{companyId}/…`. `companyId` **required** (the company being edited, never the top-bar company); owner: any company, admin: assigned companies only, others 403 — denials audited `PermissionDenied`; audited `StampUploaded` |
+| POST | `/api/stamps/upload?companyId=` | Upload PNG/JPG ≤ 1 MB to `stamps/{companyId}/…`. `companyId` **required** (the company being edited, never the top-bar company); owner only (any company), every other role 403 — denials audited `PermissionDenied`; audited `StampUploaded` |
 | DELETE | `/api/stamps/[id]?companyId=` | Soft delete — same `companyId` rule (a stamp of another company → 404); audited `StampDeleted`; still prints where already used |
 
 Stamps are managed only in the company form (Companies → edit company → "Company stamp", `CompanyStampsManager`) since
 follow-up 2; Settings keeps only the user's own e-signatures. `StampPicker` (PI / CI / packing list) only picks — with
-none it says "No company stamp yet — an owner or admin can add one in Companies → edit company". Note: the Companies
-page is owner-only (`OWNER_ONLY_ROUTES`), so in the UI only the owner reaches it; the API allows admins for their companies.
+none it says "No company stamp yet — the owner can add one in Companies → edit company". Stamp management is owner-only,
+matching the owner-only Companies page (`OWNER_ONLY_ROUTES`) — client decision 2026-12-13, don't open it to admins.
 
 ---
 

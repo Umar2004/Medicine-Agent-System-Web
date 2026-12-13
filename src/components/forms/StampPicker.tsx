@@ -60,7 +60,7 @@ export function StampPicker({
         ))}
         {list.data?.length === 0 && (
           <p className="text-sm text-text-secondary sm:col-span-2">
-            No company stamp yet — an owner or admin can add one in Companies → edit company.
+            No company stamp yet — the owner can add one in Companies → edit company.
           </p>
         )}
       </div>

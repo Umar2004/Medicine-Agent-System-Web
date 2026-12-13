@@ -11,8 +11,8 @@ import { detectImageType, signedUrl, uploadFile } from "@/lib/supabase-storage";
 const MAX_BYTES = 1024 * 1024; // 1 MB — same limit as signatures
 
 /**
- * multipart/form-data: file (PNG/JPG), label; `?companyId=` = the company being edited (required). Owner: any
- * company; admin: companies they are assigned to (Phase 9a follow-up 2).
+ * multipart/form-data: file (PNG/JPG), label; `?companyId=` = the company being edited (required). Owner only
+ * (Phase 9a follow-ups).
  */
 export const POST = handler(async (req) => {
   const user = await requireAuth(req);

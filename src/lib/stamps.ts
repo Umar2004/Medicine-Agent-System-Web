@@ -9,8 +9,8 @@ import { getAccessibleCompanies, requireCompany } from "@/lib/company-context";
 import { ACTION_TYPES, type Role } from "@/lib/constants";
 import type { RequestMeta } from "@/lib/request-meta";
 
-/** Phase 9a: the company stamp is uploaded and deleted by an owner or admin only (same rule as the hand-made batch). */
-export const canManageStamps = (role: Role) => role === "owner" || role === "admin";
+/** The company stamp is uploaded and deleted by the OWNER only (client decision 2026-12-13; was owner or admin in 9a). */
+export const canManageStamps = (role: Role) => role === "owner";
 
 /** `?companyId=` of a stamp request, or null when absent. */
 function companyIdParam(req: NextRequest): string | null {
@@ -36,8 +36,8 @@ export async function stampListCompany(req: NextRequest, user: SessionUser): Pro
 
 /**
  * Company whose stamps are UPLOADED / DELETED (Phase 9a follow-up 2): `?companyId=` is required — the company being
- * edited, never the top-bar company. Owner: any company; admin: only a company they are assigned to; other roles:
- * never. Denials are audited `PermissionDenied`.
+ * edited, never the top-bar company. Owner only (any company that exists); every other role → 403, audited
+ * `PermissionDenied`.
  */
 export async function stampManageCompany(
   req: NextRequest,
@@ -52,7 +52,7 @@ export async function stampManageCompany(
     auditLog({ user, companyId, actionType: ACTION_TYPES.PERMISSION_DENIED, entityName: `Company stamp (${action})`, entityId, meta });
     return errors.forbidden(message);
   };
-  if (!canManageStamps(user.role)) throw denied(`Only an owner or admin can ${action} the company stamp.`);
+  if (!canManageStamps(user.role)) throw denied(`Only the owner can ${action} the company stamp.`);
   if (!(await assertCompanyAccess(user, companyId))) throw denied("You do not have access to this company");
   return companyId;
 }

@@ -13,7 +13,7 @@ import type { CompanyStamp } from "@/types/entities";
 /**
  * Phase 9a follow-up 2: the stamps (address seals) of ONE company, managed in its company form on the Companies page —
  * list, upload (label + PNG/JPG), delete. Every call names `companyId` (the company being edited, not the top-bar
- * company); the server allows the owner (any company) and an admin (companies they are assigned to).
+ * company); upload / delete are owner-only on the server, as the Companies page is.
  */
 export function CompanyStampsManager({ companyId, companyName }: { companyId: string; companyName: string }) {
   const queryClient = useQueryClient();
@@ -133,7 +133,8 @@ export function CompanyStampsManager({ companyId, companyName }: { companyId: st
         </Button>
         <p className="w-full text-xs text-text-muted">
           Max 1 MB. Printed centred in the footer of proforma invoices, invoices and packing lists, up to 250 × 100 px — a
-          wide address seal on a transparent PNG reads best. Every user of the company can pick it.
+          wide address seal on a transparent PNG reads best. Every user of the company can pick it on their documents; only
+          the owner can add or delete stamps.
         </p>
       </div>
     </div>
