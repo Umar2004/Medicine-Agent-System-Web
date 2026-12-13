@@ -288,7 +288,10 @@ export function DashboardView() {
             {canSee("/orders") && (
               <Card className="lg:col-span-2">
                 <CardHeader className="flex flex-row items-center justify-between">
-                  <CardTitle className="text-base">Recent orders</CardTitle>
+                  <div>
+                    <CardTitle className="text-base">Recent orders</CardTitle>
+                    <p className="text-xs text-text-muted">Goods value — excluding air freight, handling &amp; documentation</p>
+                  </div>
                   <Link href="/orders" className="text-sm text-primary hover:underline">
                     View all
                   </Link>

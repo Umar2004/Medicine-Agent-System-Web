@@ -152,7 +152,7 @@ async function inventory(): Promise<Omit<ReportResult, "type" | "generatedAt" | 
   // Phase 8: value at actual cost — batch stock × the batch's cost (weighted average of its deliveries) + unbatched
   // stock × its own delivery's cost. Stock without a cost is left out of the value and counted.
   const rows = await rowsOf(sql`
-    select p.product_number, p.brand_name, p.generic_name, m.name as manufacturer, p.unit, p.low_stock_threshold,
+    select p.product_number, p.brand_name, p.generic_name, m.name as manufacturer, p.unit,
            ${batchCountSql(sql`p.id`)} as batches,
            ${batchStockSql(sql`p.id`)} as batch_stock,
            ${unbatchedStockSql(sql`p.id`)} as unbatched,
@@ -171,7 +171,6 @@ async function inventory(): Promise<Omit<ReportResult, "type" | "generatedAt" | 
     order by p.brand_name`);
   const mapped = rows.map((r) => {
     const stock = n(r.total_stock);
-    const threshold = n(r.low_stock_threshold);
     return {
       productNumber: s(r.product_number),
       brandName: s(r.brand_name),
@@ -182,8 +181,7 @@ async function inventory(): Promise<Omit<ReportResult, "type" | "generatedAt" | 
       batchStock: n(r.batch_stock),
       unbatched: n(r.unbatched),
       totalStock: stock,
-      threshold,
-      status: stock === 0 ? "Out of stock" : stock < threshold ? "Low stock" : "OK",
+      status: stock === 0 ? "Out of stock" : "OK", // Phase 9b follow-up: no "Low stock" status / threshold
       stockValue: n(r.batch_value) + n(r.unbatched_value),
       uncostedUnits: n(r.batch_uncosted) + n(r.unbatched_uncosted),
     };
@@ -196,7 +194,7 @@ async function inventory(): Promise<Omit<ReportResult, "type" | "generatedAt" | 
       { label: "Products", value: mapped.length, kind: "number" },
       { label: "Units in stock (batches + unbatched)", value: mapped.reduce((t, r) => t + r.totalStock, 0), kind: "number" },
       { label: "Unbatched (received, not yet batched)", value: mapped.reduce((t, r) => t + r.unbatched, 0), kind: "number" },
-      { label: "Low / out of stock", value: mapped.filter((r) => r.status !== "OK").length, kind: "number" },
+      { label: "Out of stock", value: mapped.filter((r) => r.totalStock === 0).length, kind: "number" },
       { label: "Stock value (actual cost)", value: mapped.reduce((t, r) => t + r.stockValue, 0), kind: "lkr" },
       {
         label: "Units without cost (not in the value)",
@@ -210,7 +208,6 @@ async function inventory(): Promise<Omit<ReportResult, "type" | "generatedAt" | 
       categories: top.map((r) => r.brandName ?? ""),
       series: [
         { name: "Stock", kind: "number", data: top.map((r) => r.totalStock) },
-        { name: "Low-stock threshold", kind: "number", data: top.map((r) => r.threshold), reference: true },
       ],
     },
     columns: [
@@ -223,7 +220,6 @@ async function inventory(): Promise<Omit<ReportResult, "type" | "generatedAt" | 
       { key: "batchStock", header: "Batch stock", kind: "number" },
       { key: "unbatched", header: "Unbatched", kind: "number" },
       { key: "totalStock", header: "Total stock", kind: "number" },
-      { key: "threshold", header: "Threshold", kind: "number" },
       { key: "status", header: "Status", kind: "text" },
       { key: "stockValue", header: "Value at cost (LKR)", kind: "lkr" },
       { key: "uncostedUnits", header: "Units without cost", kind: "number" },

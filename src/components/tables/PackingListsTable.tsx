@@ -54,7 +54,6 @@ export function PackingListsTable({ initialState = "all" }: { initialState?: Pac
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs font-medium">{row.original.orderNumber}</span>
             <OrderStatusBadge status={row.original.orderStatus} />
-            {row.original.stockShort && <Badge className="bg-warning/15 text-warning-text">Waiting for stock</Badge>}
           </div>
         ),
       },

@@ -576,13 +576,6 @@ export interface RevisionSummary {
   createdAt: string;
 }
 
-export interface LowStockWarning {
-  productId: string;
-  brandName: string;
-  threshold: number;
-  totalStock: number;
-}
-
 /** Any batch of a product, so a batch number typed while packing can be matched (Phase 5). */
 export interface KnownBatch {
   id: string;
@@ -612,7 +605,7 @@ export interface ReceivedStock {
 }
 
 export interface ValidBatches {
-  product: { id: string; brandName: string; lowStockThreshold: number; totalStock: number };
+  product: { id: string; brandName: string; totalStock: number };
   batches: Batch[];
   knownBatches: KnownBatch[];
   received: ReceivedStock;
@@ -744,8 +737,6 @@ export interface PackingOrderSummary {
   invoiceId: string | null;
   invoiceNumber: string | null;
   invoiceStatus: InvoiceStatus | null;
-  /** Confirmed and some product is short of stock (Phase 8). */
-  stockShort: boolean;
   updatedAt: string;
 }
 

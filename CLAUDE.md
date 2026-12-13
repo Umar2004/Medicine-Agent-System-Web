@@ -423,7 +423,7 @@ CREATE TABLE products (
   manufacturer_id       UUID REFERENCES manufacturers(id),
   unit                  TEXT,                   -- '28''s', '100''s', etc.
   country               TEXT,                   -- Country of origin
-  low_stock_threshold   INTEGER DEFAULT 100,    -- Per product. Phase 9b: no longer shown or edited (field hidden); kept
+  low_stock_threshold   INTEGER DEFAULT 100,    -- Per product. Phase 9b: not read or shown anywhere (field hidden; the form still sends it); kept
   created_at            TIMESTAMPTZ DEFAULT NOW(),
   updated_at            TIMESTAMPTZ DEFAULT NOW(),
   is_deleted            BOOLEAN DEFAULT FALSE
@@ -1030,8 +1030,8 @@ PACKING (Phase 7)           /orders/[id]/packing — between Confirm and Invoice
      saving deducts stock → "Packed". After both: "Packed — create the invoice".
   - Finalize links the list to the CI; an empty or default reference (AIR SHIPMENT {PI no. or an earlier CI
     no.}) becomes AIR SHIPMENT {CI no.}; a typed one is kept (attachPackingListToInvoice).
-  - Sidebar "Packing" lists orders from confirmed on by state (To pack · Packed · Invoiced · Completed); a confirmed
-    order short of stock carries a "Waiting for stock" badge (the Phase 8 `?stock=short|ready` split was removed in 9b).
+  - Sidebar "Packing" lists orders from confirmed on by state (To pack · Packed · Invoiced · Completed). The Phase 8
+    `?stock=short|ready` split and the "Waiting for stock" row badge were removed in 9b.
 ```
 
 **Pipeline UI:** `PipelineProgress` (QT, PI, packing and CI pages) shows the five steps
@@ -1120,11 +1120,11 @@ receiptId }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one trans
 - **Product stock = unbatched + batch stock**: `stock_receipts.quantity_remaining` (not deleted) + `product_batches.stock_quantity`
   (not deleted). Always use the helpers in `src/lib/products.ts` (`productStockSql`, `unbatchedStockSql`,
   `batchStockSql`) — never sum batches alone. Product list/detail show the split (tooltip / Stock card)
-- Phase 9b (client review 2026-12-11): no low-stock tile, chart, filter, badge or threshold field. `StockBadge` shows
-  Out of stock / In stock only. The column `products.low_stock_threshold` stays; still read by the inventory report's
-  status, the warnings after saving batches (`assign-batches` → `lowStock`) and `valid-batches` (see phase-9b report)
-- **Short of stock** (an order): per product, Σ ordered on the order > product stock — `orderShortOfStockSql` in
-  `src/lib/products.ts`; the PI's "Stock for this order" card and the Packing list's "Waiting for stock" badge
+- Phase 9b (client review 2026-12-11) + follow-up: no low-stock tile, chart, filter, badge, threshold field, inventory
+  report threshold / "Low stock" status, warnings after saving batches, or `lowStockThreshold` in `valid-batches`.
+  `StockBadge` shows Out of stock / In stock only. The column `products.low_stock_threshold` stays, unused
+- **Stock for this order** (a confirmed PI): per product, ordered on the PI vs product stock — `GET /api/orders/[id]/stock`
+  (the PI's card). The Packing list's "Waiting for stock" badge and `orderShortOfStockSql` were removed (9b follow-up)
 
 ### 7.10 Deletion & Cancellation
 
@@ -1373,7 +1373,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 ### Packing Lists (COMPANY-SCOPED)
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/packing-lists?state=all\|to_pack\|packed\|invoiced\|completed&orderId=&search=` | One row per order from `confirmed` on, with its packing list and live CI (Packing page list); rows carry `stockShort` (badge, §7.9). `stock=` was removed in 9b and is ignored |
+| GET | `/api/packing-lists?state=all\|to_pack\|packed\|invoiced\|completed&orderId=&search=` | One row per order from `confirmed` on, with its packing list and live CI (Packing page list); `stock=` was removed in 9b and is ignored (the `stockShort` row field and badge too) |
 | POST | `/api/packing-lists` | Create for an order (`{ orderId, … }`): one per order, order `confirmed` / `batch_assigned` / `invoiced`; line products must be on the order |
 | GET/PUT/DELETE | `/api/packing-lists/[id]` | Detail / update / hard delete — blocked once the order is completed or cancelled; every update audited |
 | PATCH | `/api/packing-lists/[id]` | Phase 9a: `{ signatureId?, stampId? }` (`null` removes; own signature / live company stamp) — the list's own e-signature and stamp; same permission and status rule as update; audited `PackingListUpdated` |
@@ -1382,7 +1382,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 ### Dashboard
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/dashboard` | KPIs + chart data. Phase 9b tiles: Sales this month (goods value — Σ invoice line totals, no air freight / handling & documentation; same as the reports) · Quotations today · PIs awaiting confirmation · Batches near expiry; charts: 12-month sales (goods), top products; lists: recent orders, expiring soon. The six Phase 8 packing/stock tiles and the low-stock chart were removed (client review 2026-12-11) |
+| GET | `/api/dashboard` | KPIs + chart data. Phase 9b tiles: Sales this month (goods value — Σ invoice line totals, no air freight / handling & documentation; same as the reports) · Quotations today · PIs awaiting confirmation · Batches near expiry; charts: 12-month sales (goods), top products; lists: recent orders (goods value, Σ line totals — 9b follow-up), expiring soon. The six Phase 8 packing/stock tiles and the low-stock chart were removed (client review 2026-12-11) |
 
 ### Reports
 | Method | Route | Description |
@@ -1505,7 +1505,8 @@ time-series bucketing, rows that open their document (`href`).
   period)" = Σ `order_advance_payments` received in the period on its orders that are not deleted or cancelled, and a
   table of its QT / PI / invoices (date, type, number, status, goods value, linked invoice / PI); chart by month.
 - **Inventory**: stock = batch stock + unbatched; value at actual cost = batch stock × batch cost + unbatched × its
-  delivery's cost; units without a cost are counted and left out of the value.
+  delivery's cost; units without a cost are counted and left out of the value. Status Out of stock / OK, summary
+  "Out of stock" count; no threshold column, "Low stock" status or threshold line (9b follow-up).
 
 ---
 
@@ -1603,5 +1604,5 @@ interface PaginatedResponse<T> {
 | Offline mode | Not needed for web |
 | Email integration | Later phase |
 | Revenue / profit tracking | Not needed (client review 2026-12-11): profit columns, USD → LKR rate and the profit drill-down removed in Phase 9b — don't add them again |
-| Low-stock alerts | Not needed (client review 2026-12-11): tile, chart, filter, badge and threshold field removed in Phase 9b (column kept) |
+| Low-stock alerts | Not needed (client review 2026-12-11): tile, chart, filter, badge, threshold field, inventory-report threshold/status, packing warnings and the "Waiting for stock" badge removed in Phase 9b + follow-up (column kept) |
 | Manufacturer report | Replaced by the Supplier report in Phase 9b |

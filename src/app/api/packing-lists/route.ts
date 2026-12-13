@@ -14,7 +14,6 @@ import {
   packingHeaderValues,
 } from "@/lib/packing-lists";
 import { requireAnyModule, requirePermission } from "@/lib/permissions";
-import { orderShortOfStockSql } from "@/lib/products";
 import { getRequestMeta } from "@/lib/request-meta";
 import { packingListCreateSchema } from "@/lib/validations";
 
@@ -26,12 +25,6 @@ const STATES: Record<string, OrderStatus[]> = {
   invoiced: ["invoiced"],
   completed: ["completed"],
 };
-
-/**
- * A confirmed order needs more of some product than is on hand (Phase 8, same rule as the PI's stock card). Phase 9b:
- * only the per-row "Waiting for stock" badge uses it — the `?stock=short|ready` filter was removed.
- */
-const STOCK_SHORT = sql<boolean>`("app"."orders"."status" = 'confirmed' and ${orderShortOfStockSql(sql`"app"."orders"."id"`)})`;
 
 /**
  * GET ?state=all|to_pack|packed|invoiced|completed&orderId=&search= — one row per order from `confirmed` on, with its
@@ -83,7 +76,6 @@ export const GET = handler(async (req) => {
         invoiceId: invoices.id,
         invoiceNumber: invoices.invoiceNumber,
         invoiceStatus: invoices.status,
-        stockShort: STOCK_SHORT,
         updatedAt: sql<string>`greatest(${orders.updatedAt}, coalesce(${packingLists.updatedAt}, ${orders.updatedAt}))`,
       })
       .from(orders)

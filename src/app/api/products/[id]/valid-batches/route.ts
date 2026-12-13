@@ -25,7 +25,6 @@ export const GET = handler<{ id: string }>(async (req, { params }) => {
     .select({
       id: products.id,
       brandName: products.brandName,
-      lowStockThreshold: products.lowStockThreshold,
       totalStock: productStockSql(products.id),
     })
     .from(products)

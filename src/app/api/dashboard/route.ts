@@ -93,7 +93,9 @@ export const GET = handler(async (req) => {
         and ${EXP_DATE} < date_trunc('month', ${TODAY}) + make_interval(months => ${NEAR_EXPIRY_MONTHS})
       order by ${EXP_DATE}, p.brand_name limit 6`),
     rowsOf(sql`
-      select o.id, o.order_number, o.status, o.total_cnf::float8 as total, o.created_at,
+      -- Phase 9b follow-up: goods value (Σ line totals, no air freight / handling & documentation), as Sales this month
+      select o.id, o.order_number, o.status,
+             (select coalesce(sum(oi.total_usd), 0) from app.order_items oi where oi.order_id = o.id)::float8 as total, o.created_at,
              coalesce(nullif(c.business_name, ''), c.name) as customer
       from app.orders o join app.customers c on c.id = o.customer_id
       where o.is_deleted = false and ${inScope(sql`o.company_id`)}

@@ -25,7 +25,7 @@ import { usePermissions } from "@/hooks/use-permissions";
 import { showError } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api-client";
 import type { PermissionKey, Role } from "@/lib/constants";
-import type { LowStockWarning, OrderDetail, OrderItemDetail, ValidBatches } from "@/types/entities";
+import type { OrderDetail, OrderItemDetail, ValidBatches } from "@/types/entities";
 
 /**
  * Section 2 of the Packing page (CLAUDE.md §7.8, Phases 5 + 7): batches for a `confirmed` or `batch_assigned` PI —
@@ -106,7 +106,7 @@ export function BatchesSection({ order: o }: { order: OrderDetail }) {
 
   const assign = useMutation({
     mutationFn: () =>
-      api.post<OrderDetail & { lowStock: LowStockWarning[] }>(`/api/orders/${o.id}/assign-batches`, {
+      api.post<OrderDetail>(`/api/orders/${o.id}/assign-batches`, {
         allocations: lines.map((l) => ({ orderItemId: l.id, rows: toPayloadRows(rows[l.id] ?? [], stockOf(l.productId), analysis.receiptOf) })),
       }),
     onSuccess: () => {
