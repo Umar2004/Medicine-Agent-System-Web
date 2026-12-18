@@ -53,3 +53,7 @@ Medicine_Agent_Web_QA.xlsx
 new bugs and features.md
 MASTER_PROMPT.md
 skills-lock.json
+
+# Local archives of the project (Phase 9b)
+*.tar
+*.tar.gz

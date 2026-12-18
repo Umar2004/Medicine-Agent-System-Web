@@ -27,36 +27,20 @@ const TABS = [
 ] as const;
 export type PackingState = (typeof TABS)[number]["state"];
 
-/** "To pack" split by stock (Phase 8, `?stock=`): same "short" rule as the PI page's stock card. */
-const STOCK_FILTERS = [
-  { value: "", label: "All" },
-  { value: "short", label: "Waiting for stock" },
-  { value: "ready", label: "Ready to pack" },
-] as const;
-export type PackingStockFilter = (typeof STOCK_FILTERS)[number]["value"];
-
 /**
  * Sidebar "Packing" (Phase 7): confirmed orders and later, by packing state, with their packing list. A row opens
- * the order's Packing page. `initialState` / `initialStock` come from the URL (dashboard tiles, Phase 8).
+ * the order's Packing page. `initialState` comes from the URL.
  */
-export function PackingListsTable({
-  initialState = "all",
-  initialStock = "",
-}: {
-  initialState?: PackingState;
-  initialStock?: PackingStockFilter;
-}) {
+export function PackingListsTable({ initialState = "all" }: { initialState?: PackingState }) {
   const router = useRouter();
   const { companyId, isAllCompanies } = useCompany();
   const [tab, setTab] = useState(() => Math.max(0, TABS.findIndex((t) => t.state === initialState)));
-  const [stockFilter, setStockFilter] = useState<PackingStockFilter>(initialStock);
   const { params, search, setSearch, resetPage, tableProps } = useServerTable({ id: "updatedAt", desc: true });
   const state = TABS[tab].state;
-  const stock = state === "to_pack" ? stockFilter : "";
 
   const query = useQuery({
-    queryKey: ["packing-lists", "orders", companyId, state, stock, params],
-    queryFn: () => api.list<PackingOrderSummary>("/api/packing-lists", { ...params, state, stock }),
+    queryKey: ["packing-lists", "orders", companyId, state, params],
+    queryFn: () => api.list<PackingOrderSummary>("/api/packing-lists", { ...params, state }),
     placeholderData: keepPreviousData,
   });
 
@@ -70,7 +54,6 @@ export function PackingListsTable({
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs font-medium">{row.original.orderNumber}</span>
             <OrderStatusBadge status={row.original.orderStatus} />
-            {row.original.stockShort && <Badge className="bg-warning/15 text-warning-text">Waiting for stock</Badge>}
           </div>
         ),
       },
@@ -145,27 +128,6 @@ export function PackingListsTable({
 
       <div className="flex flex-wrap items-center gap-3">
         <SearchInput onSearch={setSearch} placeholder="Search order, invoice, shipment or customer…" />
-        {state === "to_pack" && (
-          <div className="flex items-center gap-1 rounded-md border p-0.5" role="group" aria-label="Stock">
-            {STOCK_FILTERS.map((f) => (
-              <button
-                key={f.value}
-                type="button"
-                aria-pressed={stockFilter === f.value}
-                onClick={() => {
-                  setStockFilter(f.value);
-                  resetPage();
-                }}
-                className={cn(
-                  "rounded px-2.5 py-1 text-xs font-medium transition-colors",
-                  stockFilter === f.value ? "bg-primary text-primary-foreground" : "text-text-secondary hover:text-foreground",
-                )}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
       {query.isError ? (
         <ErrorState error={query.error} />

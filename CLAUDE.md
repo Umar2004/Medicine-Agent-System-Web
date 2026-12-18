@@ -33,7 +33,7 @@ This is a full rebuild of the existing .NET 8 (ASP.NET Core API + WPF Desktop) s
 | **Data Fetching** | TanStack Query v5 | Caching, optimistic updates |
 | **Charts** | ECharts (via echarts-for-react) | Dashboard analytics |
 | **PDF Generation** | Puppeteer (server-side) | HTML-to-PDF rendering |
-| **File Storage** | Supabase Storage | Company logos, e-signatures |
+| **File Storage** | Supabase Storage | Company logos, e-signatures, company stamps |
 | **Forms** | React Hook Form + Zod | Schema-based validation |
 | **Icons** | Lucide React | Consistent icon set |
 | **Date Handling** | date-fns | MM/YYYY formatting |
@@ -108,8 +108,8 @@ medicine-agent/
 │   │   │   ├── audit-log/
 │   │   │   ├── users/
 │   │   │   ├── roles/
-│   │   │   ├── companies/
-│   │   │   └── settings/
+│   │   │   ├── companies/             # owner: company details, logo, company stamps (CompanyFormSheet)
+│   │   │   └── settings/              # the user's own e-signatures
 │   │   │
 │   │   └── api/                       # Route Handlers
 │   │       ├── auth/
@@ -294,6 +294,8 @@ COMPANY-SCOPED (Has company_id — filtered in ALL queries):
   ├── document_revisions                    (QT/PI version history; scoped via the parent document)
   ├── invoices + invoice_items + invoice_files
   ├── company_bank_details
+  ├── company_stamps                        (Phase 9a — address seal; the company's, any member may pick it)
+  ├── order_advance_payments                (Phase 9a — advances received against a PI; PI PDF only)
   ├── supplier_price_history                (delivery costs since Phase 6: company_id NULL → shown in every company;
   │                                          older rows: company_id = the company whose order recorded the price)
   └── packing_lists + packing_list_items     (one per order since Phase 7; invoice_id = the CI it prints for)
@@ -387,6 +389,19 @@ CREATE TABLE signatures (
   is_deleted        BOOLEAN DEFAULT FALSE
 );
 
+CREATE TABLE company_stamps (                  -- Phase 9a: company stamp (address seal), printed centred in the footer row
+  id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id        UUID NOT NULL REFERENCES companies(id),   -- index company_stamps_company_idx
+  label             TEXT NOT NULL,             -- e.g. 'Address seal'
+  image_url         TEXT NOT NULL,             -- Supabase storage path stamps/{companyId}/…
+  uploaded_by       UUID REFERENCES users(id),
+  created_at        TIMESTAMPTZ DEFAULT NOW(),
+  is_deleted        BOOLEAN DEFAULT FALSE
+  -- Belongs to the COMPANY (unlike signatures): every user of the company may pick it. Managed in the company form on
+  -- the Companies page (CompanyStampsManager, follow-up 2): OWNER only (client decision 2026-12-13).
+  -- Soft-deleted stamps leave the picker but still print where already used.
+);
+
 -- ===================== SHARED ENTITIES =====================
 
 CREATE TABLE manufacturers (
@@ -408,7 +423,7 @@ CREATE TABLE products (
   manufacturer_id       UUID REFERENCES manufacturers(id),
   unit                  TEXT,                   -- '28''s', '100''s', etc.
   country               TEXT,                   -- Country of origin
-  low_stock_threshold   INTEGER DEFAULT 100,    -- Configurable PER product
+  low_stock_threshold   INTEGER DEFAULT 100,    -- Per product. Phase 9b: not read or shown anywhere (field hidden; the form still sends it); kept
   created_at            TIMESTAMPTZ DEFAULT NOW(),
   updated_at            TIMESTAMPTZ DEFAULT NOW(),
   is_deleted            BOOLEAN DEFAULT FALSE
@@ -609,6 +624,7 @@ CREATE TABLE orders (
   payment_terms         TEXT,
   notes                 TEXT,
   bank_detail_id        UUID REFERENCES company_bank_details(id) ON DELETE SET NULL,
+  stamp_id              UUID REFERENCES company_stamps(id),  -- Phase 9a: PI stamp (section "stamp"); copied to the CI at finalize
   rejection_reason      TEXT,                     -- legacy "changes requested" text (feature removed; no longer written)
   rejected_by           UUID REFERENCES users(id),
   rejected_at           TIMESTAMPTZ,
@@ -638,6 +654,22 @@ CREATE TABLE order_items (
   cost_price_lkr        DECIMAL(18,2),     -- UNUSED since Phase 6 (Phase 2 line cost; not read or written — drop later)
   cost_price_type       TEXT,              -- UNUSED since Phase 6
   sort_order            INTEGER DEFAULT 0  -- a line split across batches keeps one sort_order
+);
+
+CREATE TABLE order_advance_payments (          -- Phase 9a: money paid in advance against a PI (several allowed)
+  id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id              UUID NOT NULL REFERENCES orders(id),   -- index order_advance_payments_order_idx
+  company_id            UUID NOT NULL REFERENCES companies(id),-- from the order row on the server, never the request
+  amount_usd            NUMERIC(12,2) NOT NULL CHECK (amount_usd > 0),
+  received_on           DATE NOT NULL,
+  reference             TEXT,              -- bank ref / TT no. (printed on the PI)
+  note                  TEXT,              -- internal, not printed
+  created_by            UUID REFERENCES users(id),
+  created_at            TIMESTAMPTZ DEFAULT NOW(),
+  is_deleted            BOOLEAN DEFAULT FALSE
+  -- Σ advances ≤ the PI total as printed (piTotalCents: total C&F with freight on, goods total with it off), checked
+  -- under the order lock. Any status except cancelled, also after the CI; no revision. Follow-up 2: a PI edit / revision
+  -- (incl. switching freight OFF) that would put the total below Σ advances is refused (409). Printed on the PI PDF only.
 );
 
 -- ===================== REVISIONS =====================
@@ -686,6 +718,7 @@ CREATE TABLE invoices (
   ordering_country      TEXT,
   ordering_phone        TEXT,
   signature_id          UUID REFERENCES signatures(id),  -- user picks from their uploaded signatures
+  stamp_id              UUID REFERENCES company_stamps(id),  -- Phase 9a: from the PI at finalize; changeable on the draft
   bank_detail_id        UUID REFERENCES company_bank_details(id),
   notes                 TEXT,
   section_enforcement   JSONB,             -- sections the PI had OFF that this CI must complete, e.g. {"freight": true}
@@ -737,6 +770,8 @@ CREATE TABLE packing_lists (
   cbm                   DECIMAL(10,2),
   marks                 TEXT,
   date                  DATE,
+  signature_id          UUID REFERENCES signatures(id),       -- Phase 9a: the list's own e-signature (prefilled from the PI)
+  stamp_id              UUID REFERENCES company_stamps(id),   -- Phase 9a: the list's own stamp (prefilled from the PI)
   created_at            TIMESTAMPTZ DEFAULT NOW(),
   updated_at            TIMESTAMPTZ DEFAULT NOW()
 );
@@ -744,8 +779,9 @@ CREATE TABLE packing_lists (
 CREATE TABLE packing_list_items (
   id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   packing_list_id       UUID NOT NULL REFERENCES packing_lists(id) ON DELETE CASCADE,
-  carton_start          INTEGER,
-  carton_end            INTEGER,
+  carton_no             TEXT,       -- Phase 9a: typed, never calculated: "3" / "1 - 2" (normalised); NULL on a sub-line
+  shares_carton         BOOLEAN NOT NULL DEFAULT FALSE,  -- Phase 9a: sub-line = same carton(s) as the line above
+                                    --   CHECK (NOT shares_carton OR carton_no IS NULL); the first line is never a sub-line
   product_id            UUID REFERENCES products(id),  -- the order product picked; NULL = "Other item"
   description           TEXT,       -- printed text (filled from the product, editable)
   packing_details       TEXT,       -- Formula: "(10X1)X10CTN=100 CTN"
@@ -879,7 +915,7 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
   Receive-stock sheet (`POST /api/suppliers` accepts `manage_suppliers` **or** `receive_stock`). Reading receipts needs
   one of the `/stock-receipts`, `/products` or `/orders` modules. Receipts are not linked to orders (an old row's
   link is shown only to users with access to that order's company).
-- **Actions without a dedicated key:** companies & roles = owner only; signatures = any user (own signatures only); supplier price comparison = `manage_suppliers` or `view_reports`
+- **Actions without a dedicated key:** companies & roles = owner only; signatures = any user (own signatures only); company stamps = pick: any user of the company, upload / delete: owner only, in Companies → edit company (Phase 9a; client decision 2026-12-13); advance payments on a PI = `manage_proforma_invoices` or `manage_orders` (Phase 9a); supplier price comparison = `manage_suppliers` or `view_reports`
 
 **2. Dashboard Module Permissions** (DB via `role_permissions` junction table):
 - Controls sidebar visibility per role
@@ -889,7 +925,7 @@ Default role → permission mapping (`DEFAULT_ROLE_PERMISSIONS` in `src/lib/cons
 
 | Role | Description |
 |------|------------|
-| `owner` | Full access, all companies, user management |
+| `owner` | Full access, all companies, user management, companies (incl. logo and company stamps) |
 | `admin` | Near-full access within assigned companies |
 | `manager` | Quotations, PIs (incl. confirming), commercial invoices, customers |
 | `office_staff` | Day-to-day quotations and PIs (create/send), customers, typing deliveries into Receive stock (with cost) |
@@ -923,7 +959,8 @@ COST (what we pay, LKR) is entered at RECEIVING (Phase 6, audit/08 §13.4) — i
            manual_cost_price (its type is used when no intake has a cost). Recomputed on packing (applyBatchAssignment) and on a cost edit
            (recomputeBatchCosts in src/lib/stock-receipts.ts). Batches without intakes keep their legacy cost.
   Invoice ── finalize copies the batch cost to invoice_items.supplier_price_lkr / cost_price_type (snapshot: later
-             delivery cost edits don't change it). Not shown on the CI page (Phase 7b) — kept for the reports (Phase 8).
+             delivery cost edits don't change it). Not shown on the CI page (Phase 7b) nor in any report since Phase 9b
+             (profit reporting removed) — kept in the DB.
 
 NO customer-level pricing table exists.
 ```
@@ -978,19 +1015,23 @@ COMMERCIAL INVOICE (CI)     same orders row, document_type = commercial_invoice 
     shows an extra "this will reopen a paid order" warning first.
 
 PACKING (Phase 7)           /orders/[id]/packing — between Confirm and Invoice (OrderPacking.tsx)
-  1. Packing list (manage_packing_lists, PackingListSection) — one packing_lists row per ORDER. Lines: carton
-     from–to · description of item = ONE combobox (`ItemDescriptionCombobox`, Phase 7c): pick an order product
+  1. Packing list (manage_packing_lists, PackingListSection) — one packing_lists row per ORDER. Lines: Carton No
+     (typed "1 - 2" / "3", `/^\d+(\s*-\s*\d+)?$/`, saved "15 - 20"; Phase 9a) · description of item = ONE combobox (`ItemDescriptionCombobox`, Phase 7c): pick an order product
      (brand + unit → product_id + text) or type free text (product_id NULL; typing a product's exact name links it)
-     · packing details. Same product on several lines OK; reorder/remove. Typed summary: total cartons,
-     container info, gross/net weight, CBM, marks, date ("Carton ranges add up to N" is only a hint). Warning
+     · packing details. Same product on several lines OK; reorder/remove. "+" on a carton line adds a sub-line
+     (`shares_carton`, "↳ same carton", no Carton No) — another product in the same carton(s); removing a carton line
+     with sub-lines asks and removes the group; groups move together. No carton calculation anywhere (Phase 9a).
+     Typed summary: total cartons, container info, gross/net weight, CBM, marks, date. Header buttons "E-signature" /
+     "Company stamp" (`PATCH /api/packing-lists/[id]`) set the list's own signature / stamp — prefilled from the PI
+     at creation; the PDF prints only these (Phase 9a). Warning
      (not a block) for order products on no line. No stock effect. Editable from confirmed until the order is
      completed or cancelled (also after the CI is issued — every edit audited PackingListUpdated).
   2. Batches (approve_orders, BatchesSection = the Phase 5 rows, §7.8) — confirmed / batch_assigned only;
      saving deducts stock → "Packed". After both: "Packed — create the invoice".
   - Finalize links the list to the CI; an empty or default reference (AIR SHIPMENT {PI no. or an earlier CI
     no.}) becomes AIR SHIPMENT {CI no.}; a typed one is kept (attachPackingListToInvoice).
-  - Sidebar "Packing" lists orders from confirmed on by state (To pack · Packed · Invoiced · Completed); "To pack"
-    splits into Waiting for stock / Ready to pack (`?state=to_pack&stock=short|ready`, Phase 8).
+  - Sidebar "Packing" lists orders from confirmed on by state (To pack · Packed · Invoiced · Completed). The Phase 8
+    `?stock=short|ready` split and the "Waiting for stock" row badge were removed in 9b.
 ```
 
 **Pipeline UI:** `PipelineProgress` (QT, PI, packing and CI pages) shows the five steps
@@ -1074,15 +1115,16 @@ receiptId }` (`applyBatchAssignment` in `src/lib/batch-assignment.ts`, one trans
   expired / zero-stock) and `received` (`{ total, receipts }`: open deliveries — receipt id, received date, supplier,
   remaining — oldest first; no GRN number or cost)
 
-### 7.9 Low Stock Threshold
+### 7.9 Product Stock (low-stock threshold retired in Phase 9b)
 
 - **Product stock = unbatched + batch stock**: `stock_receipts.quantity_remaining` (not deleted) + `product_batches.stock_quantity`
   (not deleted). Always use the helpers in `src/lib/products.ts` (`productStockSql`, `unbatchedStockSql`,
   `batchStockSql`) — never sum batches alone. Product list/detail show the split (tooltip / Stock card)
-- Compare **product total stock** against the product's threshold
-- Alert shown on dashboard and product list (`/products?lowStock=1` = the dashboard count)
-- **Short of stock** (an order): per product, Σ ordered on the order > product stock — `orderShortOfStockSql` in
-  `src/lib/products.ts`; the PI's "Stock for this order" card, the dashboard and the Packing filter use the same rule
+- Phase 9b (client review 2026-12-11) + follow-up: no low-stock tile, chart, filter, badge, threshold field, inventory
+  report threshold / "Low stock" status, warnings after saving batches, or `lowStockThreshold` in `valid-batches`.
+  `StockBadge` shows Out of stock / In stock only. The column `products.low_stock_threshold` stays, unused
+- **Stock for this order** (a confirmed PI): per product, ordered on the PI vs product stock — `GET /api/orders/[id]/stock`
+  (the PI's card). The Packing list's "Waiting for stock" badge and `orderShortOfStockSql` were removed (9b follow-up)
 
 ### 7.10 Deletion & Cancellation
 
@@ -1180,6 +1222,8 @@ export const ACTION_TYPES = {
   PACKING_LIST_CREATED: 'PackingListCreated', PACKING_LIST_UPDATED: 'PackingListUpdated',
   PACKING_LIST_DELETED: 'PackingListDeleted',
   SIGNATURE_UPLOADED: 'SignatureUploaded', SIGNATURE_DELETED: 'SignatureDeleted',
+  STAMP_UPLOADED: 'StampUploaded', STAMP_DELETED: 'StampDeleted',                       // Phase 9a
+  ADVANCE_PAYMENT_ADDED: 'AdvancePaymentAdded', ADVANCE_PAYMENT_REMOVED: 'AdvancePaymentRemoved', // Phase 9a
   MANUFACTURER_CREATED: 'ManufacturerCreated', MANUFACTURER_UPDATED: 'ManufacturerUpdated',
   MANUFACTURER_DELETED: 'ManufacturerDeleted',
   BANK_DETAIL_CREATED: 'BankDetailCreated', BANK_DETAIL_UPDATED: 'BankDetailUpdated',
@@ -1232,7 +1276,7 @@ company-less event (Phase 8b).
 ### Products (SHARED)
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/products` | List (paginated, search; `lowStock=1` = stock below threshold, §7.9) |
+| GET | `/api/products` | List (paginated, search; the `lowStock` filter was removed in Phase 9b and is ignored) |
 | GET/POST/PUT/DELETE | `/api/products/[id]` | CRUD |
 | GET | `/api/products/[id]/valid-batches` | Packing data: usable batches (active, in stock, not expired) + `knownBatches` (all) + `received` (open deliveries, oldest first) |
 | GET | `/api/products/[id]/best-supplier-price` | Best supplier price |
@@ -1250,7 +1294,7 @@ company-less event (Phase 8b).
 ### Stock Receipts (SHARED) — Phase 4
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/stock-receipts` | List (productId, supplierId, dateFrom/dateTo, `unbatched=1`, `costMissing=1`, search; `format=xlsx` exports). Cost fields + `costMissing` only with `manage_cost_prices` |
+| GET | `/api/stock-receipts` | List (productId, supplierId, dateFrom/dateTo, `unbatched=1`, `costMissing=1` — the page's own switches; the dashboard deep links were removed in 9b — search; `format=xlsx` exports). Cost fields + `costMissing` only with `manage_cost_prices` |
 | POST | `/api/stock-receipts` | Receive a delivery: `{ supplierId, receivedAt, notes, rows[{productId, quantity, costPriceLkr, costPriceType}] }` (cost + type required with `manage_cost_prices`, ignored without) → one `GRN-` receipt per row, one transaction (`receive_stock`). No order field: receipts are not linked to orders (stock is shared; drawn oldest-first at packing). The sheet shows per product "Needed" = ordered on all confirmed PIs − stock on hand |
 | GET/PUT/DELETE | `/api/stock-receipts/[id]` | Detail (+ `usedFor`: batches made from it, from `batch_intakes`) / edit (drawn: date + note only; not the cost) / soft-delete (undrawn only; removes its price history row) |
 | PUT | `/api/stock-receipts/[id]/cost` | Set or clear the cost per unit + type at any time (`manage_cost_prices`): updates the price history row and the cost of every batch fed from it; audited `StockReceiptUpdated` with old/new cost |
@@ -1288,7 +1332,7 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET | `/api/orders` | List PIs and CIs (documentType, status, customer, date, search filters; `awaitingPayment=1` = invoiced with an issued CI; rows carry `awaitingPayment`) |
 | POST | `/api/orders` | Create a PI directly (no quotation) → `draft`, number `PI-{code}-{seq}` |
 | GET/PUT/DELETE | `/api/orders/[id]` | Detail / edit PI (after sending: new revision, → `negotiating`) / delete draft PI |
-| PATCH | `/api/orders/[id]/sections` | `{ section: "bank", bankDetailId }` \| `{ section: "other", paymentTerms, marks, notes }` \| `{ section: "signature", signatureId }` (own signature): fill in a section without a revision or status change; turns it ON (`manage_proforma_invoices`; draft → batch_assigned) |
+| PATCH | `/api/orders/[id]/sections` | `{ section: "bank", bankDetailId }` \| `{ section: "other", paymentTerms, marks, notes }` \| `{ section: "signature", signatureId }` (own signature) \| `{ section: "stamp", stampId }` (a live stamp of the order's company, Phase 9a): fill in a section without a revision or status change; turns it ON (`manage_proforma_invoices`; draft → batch_assigned) |
 | POST | `/api/orders/[id]/send` | Mark PI as sent: `draft`/`negotiating` → `sent` |
 | POST | `/api/orders/[id]/confirm` | Customer confirmed: `sent`/`negotiating` → `confirmed` |
 | POST | `/api/orders/[id]/assign-batches` | `{ allocations: [{ orderItemId, rows }] }` (§7.8) — `confirmed` → `batch_assigned`, received stock turned into batches, stock deducted (lines may split across batches). On a `batch_assigned` PI it **edits**: releases the current assignment and applies the new one in one transaction (`applyBatchAssignment`) |
@@ -1301,6 +1345,8 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET | `/api/orders/next-number?customerId=` | Preview of the next PI number |
 | GET | `/api/orders/last-sale-price` | Last price for customer+product |
 | GET | `/api/orders/[id]/stock` | Per product: ordered on this PI vs stock on hand (unbatched + batches) — "Stock for this order" card on confirmed PIs |
+| GET/POST | `/api/orders/[id]/advance-payments` | Phase 9a: list (+ `advanceTotalUsd`, `balancePayableUsd`) / add `{ amountUsd, receivedOn, reference?, note? }` — `manage_proforma_invoices` or `manage_orders`; any status but cancelled; no revision; Σ ≤ the PI total as printed (`piTotalCents`: C&F with freight on, goods with it off) — "Can't be more than the balance payable (US$x)." / "This PI is fully paid in advance."; detail carries `piTotalUsd`; audited `AdvancePaymentAdded`. `PUT /api/orders/[id]` refuses (409) a new total below Σ advances: "This PI has US$x in advance payments. Remove advances first or keep the total at least US$x." |
+| DELETE | `/api/orders/[id]/advance-payments/[paymentId]` | Soft delete; audited `AdvancePaymentRemoved` |
 
 ### Revisions (COMPANY-SCOPED via the parent document)
 | Method | Route | Description |
@@ -1327,15 +1373,16 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 ### Packing Lists (COMPANY-SCOPED)
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/packing-lists?state=all\|to_pack\|packed\|invoiced\|completed&stock=short\|ready&orderId=&search=` | One row per order from `confirmed` on, with its packing list and live CI (Packing page list); `stock` = confirmed orders short of stock / ready (§7.9); rows carry `stockShort` |
+| GET | `/api/packing-lists?state=all\|to_pack\|packed\|invoiced\|completed&orderId=&search=` | One row per order from `confirmed` on, with its packing list and live CI (Packing page list); `stock=` was removed in 9b and is ignored (the `stockShort` row field and badge too) |
 | POST | `/api/packing-lists` | Create for an order (`{ orderId, … }`): one per order, order `confirmed` / `batch_assigned` / `invoiced`; line products must be on the order |
 | GET/PUT/DELETE | `/api/packing-lists/[id]` | Detail / update / hard delete — blocked once the order is completed or cancelled; every update audited |
+| PATCH | `/api/packing-lists/[id]` | Phase 9a: `{ signatureId?, stampId? }` (`null` removes; own signature / live company stamp) — the list's own e-signature and stamp; same permission and status rule as update; audited `PackingListUpdated` |
 | GET | `/api/packing-lists/[id]/pdf` | Packing List PDF (before the invoice: with the PI number) |
 
 ### Dashboard
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/api/dashboard` | KPIs + chart data (Phase 8 KPIs: waiting for stock, ready to pack, packed not invoiced, unbatched stock, deliveries without cost — each tile links to its filtered list) |
+| GET | `/api/dashboard` | KPIs + chart data. Phase 9b tiles: Sales this month (goods value — Σ invoice line totals, no air freight / handling & documentation; same as the reports) · Quotations today · PIs awaiting confirmation · Batches near expiry; charts: 12-month sales (goods), top products; lists: recent orders (goods value, Σ line totals — 9b follow-up), expiring soon. The six Phase 8 packing/stock tiles and the low-stock chart were removed (client review 2026-12-11) |
 
 ### Reports
 | Method | Route | Description |
@@ -1343,13 +1390,13 @@ Duplicate suppliers (Phase 3): `npm run report:duplicate-suppliers` (read-only C
 | GET | `/api/reports/inventory` | Inventory report |
 | GET | `/api/reports/expiry` | Expiry report |
 | GET | `/api/reports/receiving` | Stock receiving report (`supplierId`, `productId`, dates) |
-| GET | `/api/reports/orders` | Orders/sales report — optional `usdLkrRate` adds the LKR cost/profit columns |
-| GET | `/api/reports/customers` | Customer report |
-| GET | `/api/reports/manufacturers` | Manufacturer report |
-| GET | `/api/reports/invoice-value` | Invoice value report — optional `usdLkrRate` adds the LKR cost/profit columns |
-| GET | `/api/reports/invoice-profit/[id]?usdLkrRate=` | Per-line cost / revenue / profit of one invoice (report drill-down) |
+| GET | `/api/reports/suppliers` | Supplier report (Phase 9b; `supplierId`, dates) — shared |
+| GET | `/api/reports/orders` | Orders/sales report — value = goods |
+| GET | `/api/reports/customers` | Customer report (`customerId` = one customer's QT / PI / invoices + advances) |
+| GET | `/api/reports/invoice-value` | Invoice value report — value = goods |
 
 All take `format=json\|xlsx\|pdf`, `dateFrom`/`dateTo`, `refresh=1`, `scope=all` (admin); `view_reports`.
+Removed in Phase 9b: `/api/reports/manufacturers` (→ 404), `/api/reports/invoice-profit/[id]` and the `usdLkrRate` param.
 
 ### Audit Log
 | Method | Route | Description |
@@ -1369,6 +1416,18 @@ All take `format=json\|xlsx\|pdf`, `dateFrom`/`dateTo`, `refresh=1`, `scope=all`
 | POST | `/api/signatures/upload` | Upload e-signature image to Supabase |
 | GET | `/api/signatures` | List available signatures |
 
+### Company stamps (COMPANY-SCOPED) — Phase 9a
+| Method | Route | Description |
+|--------|-------|-------------|
+| GET | `/api/stamps?companyId=` | A company's stamps (not deleted). `companyId` = the company being edited (Companies page; access checked), omitted = the selected company (document pickers) — any user with access to it |
+| POST | `/api/stamps/upload?companyId=` | Upload PNG/JPG ≤ 1 MB to `stamps/{companyId}/…`. `companyId` **required** (the company being edited, never the top-bar company); owner only (any company), every other role 403 — denials audited `PermissionDenied`; audited `StampUploaded` |
+| DELETE | `/api/stamps/[id]?companyId=` | Soft delete — same `companyId` rule (a stamp of another company → 404); audited `StampDeleted`; still prints where already used |
+
+Stamps are managed only in the company form (Companies → edit company → "Company stamp", `CompanyStampsManager`) since
+follow-up 2; Settings keeps only the user's own e-signatures. `StampPicker` (PI / CI / packing list) only picks — with
+none it says "No company stamp yet — the owner can add one in Companies → edit company". Stamp management is owner-only,
+matching the owner-only Companies page (`OWNER_ONLY_ROUTES`) — client decision 2026-12-13, don't open it to admins.
+
 ---
 
 ## 10. PDF GENERATION
@@ -1376,12 +1435,14 @@ All take `format=json\|xlsx\|pdf`, `dateFrom`/`dateTo`, `refresh=1`, `scope=all`
 ### Four PDF Types
 
 1. **Quotation** — A4 Landscape (QT; only the sections switched on)
-2. **Proforma Invoice** — A4 Landscape (PI); the PI's e-signature image above the signature line when set (Phase 7d)
+2. **Proforma Invoice** — A4 Landscape (PI); the PI's e-signature image above the signature line when set (Phase 7d),
+   the company stamp centred in the footer row (Phase 9a); advance payments under the total (Phase 9a, below)
 3. **Invoice** (CI) — A4 Landscape, with parties + signature. Printed heading and UI name are just "INVOICE" / "Invoice"; internally it stays `commercial_invoice`
 4. **Packing List** — A4 Portrait, the client's sample layout (audit/08 §6.10): "PACKING LIST", the shipment reference
    centred bold underlined, Carton No · Description of Item · Packing Details, the summary (Total Number of Cartons +
-   container info, Gross/Net Weight, CBM, Marks), date bottom-left, signature bottom-right (the live invoice's
-   e-signature, else the PI's; none → line only — Phase 7d). No batch, supplier, GRN or cost
+   container info, Gross/Net Weight, CBM, Marks), date bottom-left, stamp centred, signature bottom-right (the packing
+   list's own `signature_id` / `stamp_id` only — Phase 9a; none → line only). A carton group prints one Carton No
+   cell spanning its rows (`rowSpan`), one row per product. No batch, supplier, GRN or cost
 
 ### Approach: Puppeteer
 
@@ -1404,29 +1465,48 @@ All take `format=json\|xlsx\|pdf`, `dateFrom`/`dateTo`, `refresh=1`, `scope=all`
 - Page numbering for multi-page invoices
 - E-signature image bottom-right on commercial invoices, PIs and packing lists (`SignatureBlock` in `PdfLayout`,
   loaded as a data URI by `loadPdfSignature` in `pdf-documents.ts`); quotations have none
+- Company stamp (Phase 9a, repositioned 2026-12-13): printed **centred in the footer row**, separate from the
+  signature — the footer is a 3-column grid `1fr auto 1fr`: date | stamp (`StampBlock`: image only, no line or label,
+  max 250 × 100 px, aspect kept — the client's seal is a ~3:1 rectangle) | signature block (image above the line, line
+  only without one). No stamp → empty centre cell. The PI shows the footer row when its signature section is on or a
+  stamp is set (signature off → empty right cell); the QT never prints a stamp. Loaded by `loadPdfStamp` (deleted stamps still
+  print). PI = `orders.stamp_id`, CI = `invoices.stamp_id` (from the PI at finalize), packing list = its own
+- **Advance payments (Phase 9a) — PI PDF only.** Under the total: one red row per payment "Less: Advance received
+  ({DD/MM/YYYY}, {reference})  -x" and a bold "Balance payable (US$)". The amount in words stays on the total. Never on
+  the CI (or its preview), QT or packing list — `check:pdf-leaks` fails on "Advance received" / "Less: Advance" /
+  "Balance payable" there (`src/lib/pdf-advance-check.ts`, with a self-test; the bare word "advance" in payment terms is fine)
 - **Never cost or supplier data** (§7.1), and no stock-receipt data (GRN number, supplier, received date) — build PDF data in `src/lib/pdf-documents.ts` with explicit columns; run `npm run check:pdf-leaks`
 
 ---
 
 ## 11. REPORTS
 
-7 types (`src/lib/reports.ts`, `/reports`, `view_reports`): Inventory, Expiry, Stock receiving, Orders, Customers,
-Manufacturers, Invoice Value. Features: 5-min cache, Excel/PDF export, owner cross-company view, time-series bucketing.
+7 types (`src/lib/reports.ts`, `/reports`, `view_reports`): Inventory, Expiry, Stock receiving, Suppliers, Orders,
+Customers, Invoice Value. Features: 5-min cache, Excel/PDF export (always every row), owner cross-company view,
+time-series bucketing, rows that open their document (`href`).
 
-**Cost & profit (Phase 8)** — the Reports page is the only place that shows invoice cost and profit:
-- **USD → LKR rate** typed in the toolbar, **optional**; not stored; sent as `?usdLkrRate=`; part of the cache key;
-  printed in the subtitle ("Rate used: 1 USD = 299.50 LKR"), so in the Excel/PDF header. Without it Orders and Invoice
-  value show their USD columns (incl. Goods) only, with the note "Enter the USD → LKR rate to see cost and profit".
-- **Orders / Invoice value** (with a rate): Goods (USD), Cost (LKR) = Σ `invoice_items.supplier_price_lkr × qty` (the batch cost
-  snapshot at invoice creation, §7.1), Revenue (LKR) = goods USD × rate, Profit, Margin %, Lines without cost (counted at
-  zero cost and flagged "profit overstated"). Freight is left out of revenue (no recorded cost). Orders use their live
-  CI (none → "—"); cancelled invoices are listed without cost and left out of the totals.
-- **Drill-down** (with a rate): clicking an invoiced row opens `InvoiceProfitSheet` (`/api/reports/invoice-profit/[id]`), per line.
+**Phase 9b (client review 2026-12-11)**
+- **No profit, no USD → LKR rate.** Revenue/profit tracking is not needed (see §17). LKR **cost** stays only as stock
+  valuation: inventory value at cost, expiry value at risk, receiving cost, supplier prices.
+- **Goods value everywhere.** Every invoice / order / quotation value in the reports is Σ line totals (USD) — no air
+  freight, handling & documentation — and carries the footnote "Values are goods only — excludes air freight,
+  handling & documentation charges" (`GOODS_NOTE`, also in the exports). The dashboard's Sales this month and 12-month
+  trend use the same figure.
+- **Paging** on screen: 10 rows per page by default, Rows per page 10 / 25 / 50 / 100 (remembered per user in
+  localStorage `reports.pageSize.{userId}`), Page x of y + Prev/Next, back to page 1 when the report or a filter
+  changes. Exports are not paged.
 - **Stock receiving**: one row per delivery (GRN, supplier, product, received / drawn / unbatched, Used for = PIs its
-  batches were packed for, cost); same rows and date rule as the Stock Receiving page. No "for an order" column (old
-  order links stay in the delivery detail).
+  batches were packed for, cost); same rows and date rule as the Stock Receiving page.
+- **Suppliers** (shared): one row per supplier × product over the deliveries received in the period — Last price / unit
+  (latest costed delivery) + price type, Lowest, Highest, Deliveries, Units received, Last received on. Supplier filter
+  (one supplier → named in the subtitle, Supplier column hidden). Chart: units by supplier (top 10).
+- **Customers**: all customers → Quotations, Orders (PI), Invoices, Invoiced (goods), Last order. One customer
+  (`customerId`, must be in the scope) → Quotations / PIs / Invoices / Invoiced value / "Advance received (PIs, in
+  period)" = Σ `order_advance_payments` received in the period on its orders that are not deleted or cancelled, and a
+  table of its QT / PI / invoices (date, type, number, status, goods value, linked invoice / PI); chart by month.
 - **Inventory**: stock = batch stock + unbatched; value at actual cost = batch stock × batch cost + unbatched × its
-  delivery's cost; units without a cost are counted and left out of the value.
+  delivery's cost; units without a cost are counted and left out of the value. Status Out of stock / OK, summary
+  "Out of stock" count; no threshold column, "Low stock" status or threshold line (9b follow-up).
 
 ---
 
@@ -1434,7 +1514,9 @@ Manufacturers, Invoice Value. Features: 5-min cache, Excel/PDF export, owner cro
 
 | Feature | Notes |
 |---------|-------|
-| Packing Details | One per order (Packing page, before the invoice), carton ranges, item from the order, weights, CBM, packing formula |
+| Packing Details | One per order (Packing page, before the invoice), typed carton no., several products per carton, item from the order, weights, CBM, packing formula, own signature + stamp |
+| Company Stamp | Address seal per company (Phase 9a), centred in the footer of the PI / CI / packing list |
+| Advance Payments | Recorded on the PI (Phase 9a); "Less: Advance received" + "Balance payable" on the PI PDF only |
 | Invoice Parties | Consignee/Notify/Ordering — free-text per invoice |
 | E-Signature | Image upload (PNG/JPG) to Supabase, placed on PDF |
 | Quotation Rejection | Reject the quotation outright with a reason (PIs have no reject — edit or cancel instead) |
@@ -1443,9 +1525,8 @@ Manufacturers, Invoice Value. Features: 5-min cache, Excel/PDF export, owner cro
 | Password Reset (admin) | Admin resets user password |
 | User Deactivation | Temporary disable + permanent delete |
 | Last Login Tracking | Timestamp on user record |
-| Monthly Sales KPI | Total sales of month on dashboard |
+| Monthly Sales KPI | Goods sales of the month on dashboard (Phase 9b: no freight / handling & documentation) |
 | Top Products KPI | Top selling products on dashboard |
-| Per-Product Low Stock | Configurable threshold (not hardcoded 100) |
 | C&F in Quotation | Available at quotation stage too |
 
 ---
@@ -1522,3 +1603,6 @@ interface PaginatedResponse<T> {
 | Quotation expiry | Not needed |
 | Offline mode | Not needed for web |
 | Email integration | Later phase |
+| Revenue / profit tracking | Not needed (client review 2026-12-11): profit columns, USD → LKR rate and the profit drill-down removed in Phase 9b — don't add them again |
+| Low-stock alerts | Not needed (client review 2026-12-11): tile, chart, filter, badge, threshold field, inventory-report threshold/status, packing warnings and the "Waiting for stock" badge removed in Phase 9b + follow-up (column kept) |
+| Manufacturer report | Replaced by the Supplier report in Phase 9b |

@@ -11,10 +11,10 @@ import { parseReportParams, REPORT_TYPES, resolveReportScope, runReport, type Re
 import { getRequestMeta } from "@/lib/request-meta";
 
 /**
- * GET /api/reports/{inventory|expiry|receiving|orders|customers|manufacturers|invoice-value}
+ * GET /api/reports/{inventory|expiry|receiving|suppliers|orders|customers|invoice-value}
  *   ?dateFrom=&dateTo=&months=&scope=all&refresh=1&format=json|xlsx|pdf
- *   &usdLkrRate= (required for orders / invoice-value: cost, revenue, profit, margin — Phase 8)
- *   &supplierId=&productId= (receiving)
+ *   &supplierId= (receiving, suppliers) &productId= (receiving) &customerId= (customers)
+ * Phase 9b: no profit / USD → LKR rate; the manufacturer report is gone (→ 404). Exports always hold every row.
  */
 export const GET = handler<{ type: string }>(async (req, { params }) => {
   const { type } = await params;

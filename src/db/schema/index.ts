@@ -17,3 +17,5 @@ export * from "./packing-lists";
 export * from "./audit-logs";
 export * from "./stock-receipts";
 export * from "./batch-intakes";
+export * from "./stamps";
+export * from "./advance-payments";

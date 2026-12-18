@@ -21,6 +21,7 @@ import { BUSINESS_TIMEZONE, SHIPPING_MODE, type SectionEnforcement } from "@/lib
 import { visibleItemCosts } from "@/lib/line-costs";
 import { centsToDecimal, lineTotalCents, toCents } from "@/lib/money";
 import { usdAmountInWords } from "@/lib/number-to-words";
+import { stampSummary } from "@/lib/stamps";
 
 export const INVOICE_READ_ROUTES = ["/invoices", "/orders", "/packing", "/reports"];
 
@@ -190,6 +191,7 @@ export async function createInvoiceFromOrder(
       sectionEnforcement: sectionEnforcementFor(order),
       ...parties,
       signatureId: order.signatureId ?? null,
+      stampId: order.stampId ?? null, // Phase 9a: the PI's company stamp carries over
       createdBy,
     })
     .returning({ id: invoices.id, invoiceNumber: invoices.invoiceNumber, sectionEnforcement: invoices.sectionEnforcement });
@@ -266,7 +268,7 @@ export async function getInvoiceDetail(id: string, companyId: string | null, { c
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { handlingDocumentation, ...inv } = row.invoice;
 
-  const [[company], customer, bank, signature, items, creator, [packing]] = await Promise.all([
+  const [[company], customer, bank, signature, items, creator, [packing], stamp] = await Promise.all([
     db.select({ id: companies.id, name: companies.name }).from(companies).where(eq(companies.id, inv.companyId)),
     row.customerId
       ? db
@@ -329,6 +331,7 @@ export async function getInvoiceDetail(id: string, companyId: string | null, { c
     inv.orderId
       ? db.select({ id: packingLists.id }).from(packingLists).where(eq(packingLists.orderId, inv.orderId)).limit(1)
       : Promise.resolve([] as { id: string }[]),
+    stampSummary(inv.stampId),
   ]);
 
   return {
@@ -345,6 +348,7 @@ export async function getInvoiceDetail(id: string, companyId: string | null, { c
     customer,
     bank,
     signature,
+    stamp,
     items: visibleItemCosts(items, costs),
     createdByName: creator?.fullName ?? null,
     showGenericName: row.showGenericName ?? true,

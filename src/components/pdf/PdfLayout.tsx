@@ -37,13 +37,19 @@ table.items tr { page-break-inside: avoid; }
 table.items thead { display: table-header-group; }
 .num { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .center { text-align: center !important; }
+table.items td.middle { vertical-align: middle; }
 .nowrap { white-space: nowrap; }
 .generic { color: #64748B; font-size: 8.5px; }
 .totals { width: 46%; margin-left: auto; border-collapse: collapse; page-break-inside: avoid; }
 .totals td { padding: 3px 6px; border: 1px solid #CBD5E1; }
 .totals .grand td { background: #CCFBF1; font-weight: 700; font-size: 10.5px; }
+.totals .advance td { color: #C0392B; }
+.totals .balance td { font-weight: 700; font-size: 10.5px; }
 .words { margin: 6px 0 10px; font-weight: 700; text-transform: uppercase; }
-.footer-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 18px; page-break-inside: avoid; }
+.footer-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; column-gap: 16px; margin-top: 18px; page-break-inside: avoid; }
+.footer-row > :first-child { justify-self: start; }
+.footer-row > :last-child { justify-self: end; }
+.stamp-block img { max-width: 250px; max-height: 100px; object-fit: contain; display: block; margin: 0 auto; }
 .signature { text-align: center; min-width: 180px; }
 .signature img { max-height: 60px; max-width: 180px; object-fit: contain; display: block; margin: 0 auto 2px; }
 .sig-line { border-top: 1px solid #0F172A; padding-top: 3px; font-size: 8.5px; }
@@ -154,10 +160,28 @@ export interface PdfSignature {
   dataUri: string | null;
 }
 
+/** A company stamp ready to print (Phase 9a) — same shape as a signature. */
+export type PdfStamp = PdfSignature;
+
 /**
- * Bottom-right signature block shared by the CI, PI and packing list (Phase 7d): the image above the line when there
- * is a signature, the line only otherwise. The line reads "{label} — {text}" (label = the signature's label, or
- * `fallbackLabel` without one).
+ * Footer row of the CI, PI and packing list: a 3-column grid `1fr auto 1fr` — date (left) | company stamp (centre
+ * of the page width) | signature block (right). Each template renders the three cells itself.
+ */
+
+/**
+ * Company stamp (Phase 9a, centred in the footer row since the 2026-12-13 follow-up): the image only, no line or
+ * label, at most 250 × 100 px with its aspect kept (the client's seal is a ~3:1 rectangle). No stamp (or an image
+ * that can't be loaded) → an empty cell, so the date and signature keep their places.
+ */
+export function StampBlock({ stamp }: { stamp: PdfStamp | null | undefined }) {
+  const uri = stamp?.dataUri ?? null;
+  return <div className="stamp-block">{uri && <img src={uri} alt="" />}</div>;
+}
+
+/**
+ * Bottom-right signature block shared by the CI, PI and packing list (Phase 7d): the e-signature image above the
+ * line, the line only without one. The line reads "{label} — {text}" (label = the signature's label, or
+ * `fallbackLabel` without one). The stamp is separate ({@link StampBlock}).
  */
 export function SignatureBlock({
   signature,
@@ -169,9 +193,10 @@ export function SignatureBlock({
   fallbackLabel?: string;
 }) {
   const label = signature?.label ?? fallbackLabel;
+  const signatureUri = signature?.dataUri ?? null;
   return (
     <div className="signature">
-      {signature?.dataUri && <img src={signature.dataUri} alt="" />}
+      {signatureUri && <img src={signatureUri} alt="" />}
       <div className="sig-line">{label ? `${label} — ${text}` : text}</div>
     </div>
   );

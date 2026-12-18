@@ -11,6 +11,7 @@ import { requireAnyModule, requirePermission } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
 import { emptyToNull, invoiceUpdateSchema } from "@/lib/validations";
 import { canManageCosts } from "@/lib/line-costs";
+import { assertStampInCompany } from "@/lib/stamps";
 
 type Params = { id: string };
 
@@ -56,11 +57,15 @@ export const PUT = handler<Params>(async (req, { params }) => {
     if (!sig || sig.userId !== user.id) throw errors.badRequest("Pick one of your own signatures");
   }
 
+  const stampId = input.stampId === undefined ? undefined : emptyToNull(input.stampId);
+
   const before = await getInvoiceDetail(id, companyId, { costs: await canManageCosts(user) });
   await db.transaction(async (tx) => {
     const current = await lockInvoice(tx, id, companyId, ["draft"]);
     // Keep someone else's already-chosen signature unless it is being changed.
     const keepSignature = signatureId === current.signatureId;
+    // Phase 9a: a newly picked stamp must be a live stamp of this company; an unchanged one is kept even if deleted.
+    if (stampId && stampId !== current.stampId) await assertStampInCompany(stampId, companyId);
     await tx
       .update(invoices)
       .set({
@@ -84,6 +89,7 @@ export const PUT = handler<Params>(async (req, { params }) => {
         notes: emptyToNull(input.notes),
         bankDetailId,
         signatureId: keepSignature ? current.signatureId : signatureId,
+        ...(stampId === undefined ? {} : { stampId }),
         updatedAt: new Date(),
       })
       .where(eq(invoices.id, id));

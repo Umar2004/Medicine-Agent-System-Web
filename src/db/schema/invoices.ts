@@ -7,6 +7,7 @@ import { companies } from "./companies";
 import { orders } from "./orders";
 import { products } from "./products";
 import { signatures } from "./signatures";
+import { companyStamps } from "./stamps";
 import { users } from "./users";
 
 const money = (name: string) => numeric(name, { precision: 18, scale: 2 });
@@ -46,6 +47,7 @@ export const invoices = appSchema.table(
     orderingCountry: text("ordering_country"),
     orderingPhone: text("ordering_phone"),
     signatureId: uuid("signature_id").references(() => signatures.id),
+    stampId: uuid("stamp_id").references(() => companyStamps.id), // Phase 9a
     bankDetailId: uuid("bank_detail_id").references(() => companyBankDetails.id, { onDelete: "set null" }),
     notes: text("notes"),
     // Sections the source PI had OFF that this CI must show, e.g. {"freight": true}. Set at CI creation.

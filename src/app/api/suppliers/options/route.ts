@@ -5,10 +5,10 @@ import { requireAuth } from "@/lib/auth";
 import { requireAnyModule } from "@/lib/permissions";
 import { getRequestMeta } from "@/lib/request-meta";
 
-/** Supplier dropdown (batch form): all suppliers, which are shared across companies. */
+/** Supplier dropdown (batch form, report filters): all suppliers, which are shared across companies. */
 export const GET = handler(async (req) => {
   const user = await requireAuth(req);
-  await requireAnyModule(user, ["/batches", "/suppliers", "/products", "/stock-receipts"], {
+  await requireAnyModule(user, ["/batches", "/suppliers", "/products", "/stock-receipts", "/reports"], {
     meta: getRequestMeta(req),
     companyId: null,
   });

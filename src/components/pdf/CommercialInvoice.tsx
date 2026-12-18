@@ -7,8 +7,10 @@ import {
   money,
   PdfDocument,
   SignatureBlock,
+  StampBlock,
   type BankBlock,
   type PdfSignature,
+  type PdfStamp,
 } from "@/components/pdf/PdfLayout";
 import { QTY_LABEL } from "@/components/pdf/ProformaInvoice";
 import type { CompanyProfile } from "@/lib/company-profile";
@@ -52,6 +54,8 @@ export interface CommercialInvoiceData {
   showGenericName: boolean;
   bank: BankBlock | null;
   signature: PdfSignature | null;
+  /** Phase 9a: company stamp, printed in the centre of the footer row. */
+  stamp: PdfStamp | null;
   /** Overrides the status watermark (the pre-invoice preview prints "PREVIEW"). */
   watermark?: string;
 }
@@ -195,7 +199,12 @@ export function CommercialInvoice({
 
       <div className="footer-row">
         <div className="muted">Date: {docDate(data.createdAt)}</div>
-        <SignatureBlock signature={data.signature} text={`For ${company.name}`} fallbackLabel="Authorised signature" />
+        <StampBlock stamp={data.stamp} />
+        <SignatureBlock
+          signature={data.signature}
+          text={`For ${company.name}`}
+          fallbackLabel="Authorised signature"
+        />
       </div>
     </PdfDocument>
   );

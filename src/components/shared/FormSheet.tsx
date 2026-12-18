@@ -18,6 +18,7 @@ export function FormSheet({
   isPending,
   children,
   wide = false,
+  submitDisabled = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -30,6 +31,8 @@ export function FormSheet({
   children: ReactNode;
   /** Much wider (up to max-w-5xl), for forms with a rows table. */
   wide?: boolean;
+  /** Keep Save disabled (e.g. while an inline check fails). */
+  submitDisabled?: boolean;
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -53,7 +56,7 @@ export function FormSheet({
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isPending}>
             Cancel
           </Button>
-          <Button type="submit" form={formId} disabled={isPending}>
+          <Button type="submit" form={formId} disabled={isPending || submitDisabled}>
             {isPending && <Loader2 className="animate-spin" />}
             {submitLabel}
           </Button>

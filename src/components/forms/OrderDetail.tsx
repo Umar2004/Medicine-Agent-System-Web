@@ -16,6 +16,7 @@ import {
   Plus,
   Receipt,
   Send,
+  Stamp,
   Trash2,
   Undo2,
 } from "lucide-react";
@@ -23,6 +24,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { AdvancePaymentsCard } from "@/components/forms/AdvancePaymentsCard";
 import { SectionSheet } from "@/components/forms/SectionSheet";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { PdfButtons } from "@/components/shared/PdfButtons";
@@ -645,20 +647,44 @@ export function OrderDetail({ id }: { id: string }) {
         </SectionCard>
       </div>
 
-      {(canSections || o.signatureId) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3 text-sm">
-          <span className="flex items-center gap-2">
-            <PenTool className="size-4 text-primary" />
-            <span className="font-medium">E-signature</span>
-            <span className="text-text-secondary">
-              {o.signatureId
-                ? `${o.signature?.label ?? "Selected"} — will be printed on the invoice.`
-                : "None yet — it can also be picked on the invoice."}
-            </span>
-          </span>
-          {sectionButton("signature", !!o.signatureId, "Add e-signature")}
+      {(canSections || o.signatureId || o.stampId) && (
+        <div className="grid gap-3 lg:grid-cols-2">
+          {(canSections || o.signatureId) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3 text-sm">
+              <span className="flex items-center gap-2">
+                <PenTool className="size-4 text-primary" />
+                <span className="font-medium">E-signature</span>
+                <span className="text-text-secondary">
+                  {o.signatureId
+                    ? `${o.signature?.label ?? "Selected"} — will be printed on the invoice.`
+                    : "None yet — it can also be picked on the invoice."}
+                </span>
+              </span>
+              {sectionButton("signature", !!o.signatureId, "Add e-signature")}
+            </div>
+          )}
+          {(canSections || o.stampId) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3 text-sm">
+              <span className="flex items-center gap-2">
+                <Stamp className="size-4 text-primary" />
+                <span className="font-medium">Company stamp</span>
+                <span className="text-text-secondary">
+                  {o.stampId
+                    ? `${o.stamp?.label ?? "Selected"} — printed centred in the footer.`
+                    : "None yet — it can also be picked on the invoice."}
+                </span>
+              </span>
+              {sectionButton("stamp", !!o.stampId, "Add company stamp")}
+            </div>
+          )}
         </div>
       )}
+
+      {/* Phase 9a: allowed at any status (also after the invoice), except on a cancelled order. */}
+      <AdvancePaymentsCard
+        order={o}
+        canEdit={canAct && s !== "cancelled" && (can("manage_proforma_invoices") || can("manage_orders"))}
+      />
 
       <PartySection order={o} />
 

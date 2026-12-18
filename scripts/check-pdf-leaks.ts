@@ -9,6 +9,12 @@
 //     (a USD price/total, freight, weight…), which is a coincidence, not a leak
 //   - the name of any supplier (suppliers are shared across companies) — unless that
 //     word is also one of the document's own customer / product / manufacturer / party names
+//   - Phase 9a: advance payment text — "Advance received", "Less: Advance", "Balance payable" (case-insensitive,
+//     exact phrases; the bare word "advance", e.g. payment terms "50% advance", is fine) — on the CI, its preview, the
+//     quotation or the packing list. On a PI with advances all three phrases and one row per advance must be there.
+//     Before the live documents, a self-test renders synthetic QT / PI / CI / packing list HTML and checks the rule
+//     both ways (a PI with advances is caught as "has advances"; a CI whose payment terms say "50% advance" passes),
+//     so the check can't pass by never finding anything.
 //
 // Usage:
 //   npm run check:pdf-leaks                         latest QT, PI, invoice preview, CI and packing list
@@ -16,6 +22,7 @@
 //   npm run check:pdf-leaks -- --quotation <id> --order <id> --preview <id> --invoice <id> --packing <id>
 // Exit code 1 when anything leaks.
 import { config } from "dotenv";
+import { advanceProblems } from "../src/lib/pdf-advance-check";
 
 config({ path: ".env.local" });
 
@@ -79,12 +86,75 @@ function visibleText(html: string): string {
     .replace(/\s+/g, " ");
 }
 
+/**
+ * Phase 9a self-test of the advance rule on synthetic documents (no DB): proves the check finds advance text where it
+ * must be (PI with advances) and accepts the word "advance" in payment terms (CI). Returns the number of failures.
+ */
+async function advanceSelfTest(pdfHtml: (el: import("react").ReactElement) => Promise<string>): Promise<number> {
+  const { createElement } = await import("react");
+  const { ProformaInvoice } = await import("../src/components/pdf/ProformaInvoice");
+  const { QuotationPdf } = await import("../src/components/pdf/QuotationPdf");
+  const { CommercialInvoice } = await import("../src/components/pdf/CommercialInvoice");
+  const { PackingList } = await import("../src/components/pdf/PackingList");
+
+  const company = { id: "self-test", name: "Self-test Co", address: null, phone: null, email: null, website: null, taxId: null, currency: "USD", logoDataUri: null };
+  const customer = { name: "Customer", businessName: null, contactPerson: null, address: null, city: null, country: null, phone: null, email: null };
+  const terms = "50% advance, balance before shipment"; // legitimate — must NOT be flagged
+  const price = {
+    orderNumber: "PI-TEST-0001", status: "sent", createdAt: "2026-12-11", customer,
+    items: [{ brandName: "Product", genericName: null, manufacturerName: null, country: null, unit: null, mfd: null, exp: null, quantity: 1000, sellingPriceUsd: 4, totalUsd: 4000 }],
+    showMfd: false, showExp: false, showGenericName: false, showFreight: false, showBankDetails: false, showOtherDetails: true,
+    airFreight: 0, totalCnf: 4000, amountInWords: "US DOLLARS FOUR THOUSAND ONLY", cnfDestination: null,
+    paymentTerms: terms, marks: null, notes: null, bank: null, signature: null, stamp: null,
+    advances: [{ receivedOn: "2026-12-05", reference: "TT 1", amountUsd: 1000 }, { receivedOn: "2026-12-08", reference: null, amountUsd: 500 }],
+    balancePayableUsd: 2500,
+  };
+  const ci = {
+    invoiceNumber: "1/TEST/12/2026", proformaNumber: "PI-TEST-0001", status: "issued" as const, createdAt: "2026-12-11",
+    cnfDestination: null, paymentTerms: terms, marks: null, notes: null, consignee: ["Customer"], notify: [], ordering: [],
+    items: [{ productId: "p", brandName: "Product", genericName: null, unit: null, country: null, manufacturerName: null, batchNumber: "B1", mfd: null, exp: null, quantity: 1000, sellingPriceUsd: 4, lineTotal: 4000 }],
+    airFreight: 0, totalAmountUsd: 4000, amountInWords: "US DOLLARS FOUR THOUSAND ONLY", showGenericName: false, bank: null, signature: null, stamp: null,
+  };
+  const pl = {
+    documentNumber: "PI-TEST-0001", shipmentReference: "AIR SHIPMENT PI-TEST-0001", date: "2026-12-11", totalCartons: "1CTN", containerInfo: null,
+    grossWeightKg: null, netWeightKg: null, cbm: null, marks: null,
+    items: [{ cartonNo: "1", sharesCarton: false, description: "Product", packingDetails: null }], signature: null, stamp: null,
+  };
+  const text = async (el: import("react").ReactElement) => visibleText(await pdfHtml(el));
+
+  const cases: { name: string; text: string; expected: number | null; mustPass: boolean }[] = [
+    // Positive: a PI with 2 advances must print the phrases — and the rule must notice if it doesn't.
+    { name: "PI with 2 advances", text: await text(createElement(ProformaInvoice, { company, data: price })), expected: 2, mustPass: true },
+    { name: "PI with 2 advances, checked as a non-PI (must be caught)", text: await text(createElement(ProformaInvoice, { company, data: price })), expected: null, mustPass: false },
+    { name: "PI without advances, checked as having 2 (must be caught)", text: await text(createElement(ProformaInvoice, { company, data: { ...price, advances: [] } })), expected: 2, mustPass: false },
+    // Negative: QT / CI / packing list never print advances, even when advance data is passed in.
+    { name: "Quotation (advance data passed in)", text: await text(createElement(QuotationPdf, { company, data: price })), expected: null, mustPass: true },
+    { name: 'CI with payment terms "50% advance"', text: await text(createElement(CommercialInvoice, { company, data: ci })), expected: null, mustPass: true },
+    { name: "Packing list", text: await text(createElement(PackingList, { company, data: pl })), expected: null, mustPass: true },
+  ];
+  let failures = 0;
+  for (const c of cases) {
+    const problems = advanceProblems(c.text, c.expected);
+    const ok = (problems.length === 0) === c.mustPass;
+    if (!ok) failures++;
+    console.log(`${ok ? "✓" : "✗"} self-test  ${c.name}${problems.length ? ` → ${problems.join("; ")}` : " → no advance problems"}`);
+  }
+  if (!/50% advance/i.test(cases[4].text)) {
+    failures++;
+    console.log(`✗ self-test  the CI text does not contain the "50% advance" payment terms (test data not printed)`);
+  }
+  return failures;
+}
+
 async function main() {
   const { ids, limit } = parseArgs(process.argv.slice(2));
   const { sql } = await import("drizzle-orm");
   const { db } = await import("../src/db");
   const { pdfHtml } = await import("../src/lib/pdf");
   const docs = await import("../src/lib/pdf-documents");
+
+  const selfTestFailures = await advanceSelfTest(pdfHtml);
+  console.log(selfTestFailures ? `Advance self-test FAILED (${selfTestFailures})\n` : "Advance self-test passed\n");
 
   const rows = async (q: ReturnType<typeof sql>) => (await db.execute(q)) as unknown as Row[];
 
@@ -237,6 +307,17 @@ async function main() {
       else problems.push(`contains supplier name "${name}"`);
     }
 
+    // Phase 9a: advance payments are printed on the PI only (exact phrases, see advanceProblems).
+    let expectedAdvances: number | null = null;
+    if (kind === "order") {
+      const [{ n }] = await rows(
+        sql`select count(*)::int as n from app.order_advance_payments where order_id = ${id}::uuid and is_deleted = false`,
+      );
+      expectedAdvances = Number(n);
+    }
+    problems.push(...advanceProblems(text, expectedAdvances));
+    if (expectedAdvances) notes.push(`${expectedAdvances} advance row(s) + "Balance payable" printed (PI only)`);
+
     const label = `${kind.padEnd(9)} ${doc.options.filename}`;
     const checked = `${costs.length} cost value${costs.length === 1 ? "" : "s"}, ${suppliers.length} supplier name${suppliers.length === 1 ? "" : "s"}`;
     if (problems.length > 0) {
@@ -253,7 +334,7 @@ async function main() {
       ? "No documents to check."
       : `\n${targets.length - failed}/${targets.length} PDFs clean${failed ? ` — ${failed} LEAK${failed === 1 ? "" : "S"}` : ""}.`,
   );
-  process.exit(failed > 0 ? 1 : 0);
+  process.exit(failed > 0 || selfTestFailures > 0 ? 1 : 0);
 }
 
 main().catch((err: unknown) => {

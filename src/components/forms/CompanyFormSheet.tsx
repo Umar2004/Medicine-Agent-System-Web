@@ -6,6 +6,7 @@ import { Building2, Loader2, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
+import { CompanyStampsManager } from "@/components/forms/CompanyStampsManager";
 import { FormField } from "@/components/forms/FormField";
 import { FormSheet } from "@/components/shared/FormSheet";
 import { Button } from "@/components/ui/button";
@@ -183,6 +184,15 @@ export function CompanyFormSheet({
           </div>
         ) : (
           <p className="text-xs text-text-muted">You can add a logo after creating the company.</p>
+        )}
+      </div>
+
+      <div className="space-y-1.5">
+        <p className="text-[13px] font-medium">Company stamp</p>
+        {isEdit ? (
+          <CompanyStampsManager companyId={company.id} companyName={company.name} />
+        ) : (
+          <p className="text-xs text-text-muted">You can add the company stamp after creating the company.</p>
         )}
       </div>
     </FormSheet>

@@ -1,6 +1,4 @@
-import { and, inArray, sql } from "drizzle-orm";
-import { db, productBatches, products } from "@/db";
-import { productStockSql } from "@/lib/products";
+import { db } from "@/db";
 import { handler, ok, parseBody } from "@/lib/api";
 import { auditLog } from "@/lib/audit";
 import { applyBatchAssignment } from "@/lib/batch-assignment";
@@ -23,28 +21,6 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
   const { deducted, restored, intakeSummaries } = await db.transaction((tx) =>
     applyBatchAssignment(tx, id, companyId, allocations, user.id),
   );
-
-  // Products now under their low-stock threshold (informational).
-  const batchIds = deducted.map((d) => d.batchId);
-  const lowStock = batchIds.length
-    ? await db
-        .select({
-          productId: products.id,
-          brandName: products.brandName,
-          threshold: products.lowStockThreshold,
-          totalStock: productStockSql(products.id),
-        })
-        .from(products)
-        .where(
-          and(
-            inArray(
-              products.id,
-              db.select({ id: productBatches.productId }).from(productBatches).where(inArray(productBatches.id, batchIds)),
-            ),
-            sql`${productStockSql(products.id)} < ${products.lowStockThreshold}`,
-          ),
-        )
-    : [];
 
   auditLog({
     user,
@@ -72,5 +48,5 @@ export const POST = handler<{ id: string }>(async (req, { params }) => {
       meta,
     });
   }
-  return ok({ ...(await getOrderDetail(id, companyId)), lowStock });
+  return ok(await getOrderDetail(id, companyId)); // Phase 9b follow-up: no low-stock warnings any more
 });

@@ -23,15 +23,6 @@ export const batchStockSql = (productId: AnyColumn | SQL): SQL<number> =>
 export const productStockSql = (productId: AnyColumn | SQL): SQL<number> =>
   sql<number>`(${unbatchedStockSql(productId)} + ${batchStockSql(productId)})`;
 
-/**
- * True when the order needs more of some product than is on hand (Phase 8): per product, Σ ordered on the order >
- * product stock. Same rule as the PI page's "Stock for this order" card (`GET /api/orders/[id]/stock`). Pass a
- * fully qualified order id (e.g. sql`"app"."orders"."id"` or sql`o.id`).
- */
-export const orderShortOfStockSql = (orderId: AnyColumn | SQL): SQL<boolean> =>
-  sql<boolean>`exists (select 1 from app.order_items os_ where os_.order_id = ${orderId}
-    group by os_.product_id having sum(os_.quantity) > ${productStockSql(sql`os_.product_id`)})`;
-
 /** Non-deleted batch count. */
 export const batchCountSql = (productId: AnyColumn | SQL): SQL<number> =>
   sql<number>`(select count(*) from app.product_batches sc_ where sc_.product_id = ${productId} and sc_.is_deleted = false)::int`;

@@ -1,9 +1,9 @@
 import "server-only";
 import { and, asc, eq, ne } from "drizzle-orm";
-import { db, invoices, orderItems, orders, packingListItems, packingLists, type Transaction } from "@/db";
+import { companyStamps, db, invoices, orderItems, orders, packingListItems, packingLists, signatures, type Transaction } from "@/db";
 import { errors } from "@/lib/api";
 import { PACKING_LIST_EDITABLE_STATUSES, shipmentReferenceFor } from "@/lib/constants";
-import { emptyToNull, type PackingListInput } from "@/lib/validations";
+import { emptyToNull, normaliseCartonNo, type PackingListInput } from "@/lib/validations";
 
 /** Reading packing lists: the Packing page belongs to the order (Phase 7), so order readers can open it too. */
 export const PACKING_READ_ROUTES = ["/packing", "/orders", "/invoices"];
@@ -29,7 +29,13 @@ export function packingHeaderValues(input: PackingListInput) {
  */
 export async function lockOrderForPacking(tx: Transaction, orderId: string, companyId: string) {
   const [order] = await tx
-    .select({ id: orders.id, status: orders.status, orderNumber: orders.orderNumber })
+    .select({
+      id: orders.id,
+      status: orders.status,
+      orderNumber: orders.orderNumber,
+      signatureId: orders.signatureId,
+      stampId: orders.stampId,
+    })
     .from(orders)
     .where(and(eq(orders.id, orderId), eq(orders.companyId, companyId), eq(orders.isDeleted, false)))
     .for("update")
@@ -63,8 +69,9 @@ export async function insertPackingItems(tx: Transaction, packingListId: string,
   await tx.insert(packingListItems).values(
     items.map((i, index) => ({
       packingListId,
-      cartonStart: i.cartonStart,
-      cartonEnd: i.cartonEnd,
+      // Phase 9a: typed carton no., normalised ("15-20" → "15 - 20"); a sub-line has none. sort_order keeps groups.
+      cartonNo: i.sharesCarton ? null : normaliseCartonNo(i.cartonNo),
+      sharesCarton: index > 0 && i.sharesCarton,
       productId: i.productId,
       description: i.description,
       packingDetails: emptyToNull(i.packingDetails),
@@ -123,9 +130,14 @@ export async function getPackingList(id: string, companyId: string | null) {
         orderStatus: orders.status,
         invoiceNumber: invoices.invoiceNumber,
         invoiceStatus: invoices.status,
+        signatureLabel: signatures.label,
+        stampLabel: companyStamps.label,
       })
       .from(packingLists)
       .innerJoin(orders, eq(orders.id, packingLists.orderId))
+      // Phase 9a: the list's own signature / stamp (deleted ones included — they still print).
+      .leftJoin(signatures, eq(signatures.id, packingLists.signatureId))
+      .leftJoin(companyStamps, eq(companyStamps.id, packingLists.stampId))
       // A cancelled CI no longer counts: the list stays on the order until the next CI is created.
       .leftJoin(
         invoices,
@@ -136,8 +148,8 @@ export async function getPackingList(id: string, companyId: string | null) {
     db
       .select({
         id: packingListItems.id,
-        cartonStart: packingListItems.cartonStart,
-        cartonEnd: packingListItems.cartonEnd,
+        cartonNo: packingListItems.cartonNo,
+        sharesCarton: packingListItems.sharesCarton,
         productId: packingListItems.productId,
         description: packingListItems.description,
         packingDetails: packingListItems.packingDetails,
@@ -163,6 +175,8 @@ export async function getPackingList(id: string, companyId: string | null) {
     printedNumber,
     /** What the PDF prints: the typed reference, else `AIR SHIPMENT {printedNumber}`. */
     printedReference: l.shipmentReference?.trim() || shipmentReferenceFor(printedNumber),
+    signature: l.signatureId ? { id: l.signatureId, label: row.signatureLabel ?? "Signature" } : null,
+    stamp: l.stampId ? { id: l.stampId, label: row.stampLabel ?? "Stamp" } : null,
     items,
   };
 }

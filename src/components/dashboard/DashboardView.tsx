@@ -2,17 +2,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import {
-  AlertTriangle,
-  Boxes,
   CalendarClock,
   CheckCircle2,
   Clock,
   FilePlus2,
   FileText,
-  PackageCheck,
-  PackageOpen,
-  PackageX,
-  ReceiptText,
   TrendingDown,
   TrendingUp,
   type LucideIcon,
@@ -41,21 +35,10 @@ interface DashboardData {
     todayQuotations: number;
     /** PIs sent to / negotiating with the customer. */
     awaitingConfirmation: number;
-    awaitingBatches: number;
-    /** Confirmed, some product ordered > stock on hand (Phase 8). */
-    waitingForStock: number;
-    /** Confirmed, enough stock for every product. */
-    readyToPack: number;
-    /** Packed (batch_assigned), not invoiced yet. */
-    readyToInvoice: number;
-    /** Received units not yet turned into batches. */
-    unbatchedStock: number;
-    /** Deliveries with no cost; null without manage_cost_prices. */
-    deliveriesWithoutCost: number | null;
-    lowStock: number;
     nearExpiry: number;
     expiredWithStock: number;
   };
+  /** Goods value (Σ invoice line totals, no freight / handling & documentation) — Phase 9b, same as the reports. */
   sales: {
     monthTotal: number;
     previousMonthTotal: number;
@@ -68,12 +51,6 @@ interface DashboardData {
       value: number;
     }[];
   } | null;
-  stockLevels: {
-    productId: string;
-    brandName: string;
-    stock: number;
-    threshold: number;
-  }[];
   nearExpiry: {
     batchId: string;
     productId: string;
@@ -190,13 +167,14 @@ export function DashboardView() {
         <ErrorState error={query.error} />
       ) : !d ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {Array.from({ length: 8 }, (_, i) => (
+          {Array.from({ length: 4 }, (_, i) => (
             <Skeleton key={i} className="h-24" />
           ))}
         </div>
       ) : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Phase 9b: four tiles (three without sales access) — the grid follows the count, so no gaps. */}
+          <div className={cn("grid gap-4", d.sales ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3")}>
             {d.sales && (
               <StatTile
                 label="Sales this month"
@@ -225,51 +203,6 @@ export function DashboardView() {
               tone={d.kpis.awaitingConfirmation > 0 ? "warning" : "default"}
               href={canSee("/orders") ? "/orders" : undefined}
             />
-            {/* Packing pipeline (Phase 8): confirmed = waiting for stock + ready to pack; then packed, not invoiced. */}
-            <StatTile
-              label="Confirmed — waiting for stock"
-              value={String(d.kpis.waitingForStock)}
-              icon={PackageX}
-              tone={d.kpis.waitingForStock > 0 ? "warning" : "default"}
-              href={canSee("/packing") ? "/packing?state=to_pack&stock=short" : undefined}
-              note="ordered more than on hand"
-            />
-            <StatTile
-              label="Ready to pack"
-              value={String(d.kpis.readyToPack)}
-              icon={Boxes}
-              href={canSee("/packing") ? "/packing?state=to_pack&stock=ready" : undefined}
-              note="confirmed, stock on hand"
-            />
-            <StatTile
-              label="Packed — not invoiced yet"
-              value={String(d.kpis.readyToInvoice)}
-              icon={PackageCheck}
-              href={canSee("/packing") ? "/packing?state=packed" : undefined}
-            />
-            <StatTile
-              label="Unbatched stock"
-              value={formatValue(d.kpis.unbatchedStock, "number")}
-              icon={PackageOpen}
-              href={canSee("/stock-receipts") ? "/stock-receipts?unbatched=1" : undefined}
-              note="units received, not yet batched"
-            />
-            {d.kpis.deliveriesWithoutCost !== null && (
-              <StatTile
-                label="Deliveries without cost"
-                value={String(d.kpis.deliveriesWithoutCost)}
-                icon={ReceiptText}
-                tone={d.kpis.deliveriesWithoutCost > 0 ? "warning" : "default"}
-                href={canSee("/stock-receipts") ? "/stock-receipts?costMissing=1" : undefined}
-              />
-            )}
-            <StatTile
-              label="Low stock products"
-              value={String(d.kpis.lowStock)}
-              icon={AlertTriangle}
-              tone={d.kpis.lowStock > 0 ? "warning" : "default"}
-              href={canSee("/products") ? "/products?lowStock=1" : undefined}
-            />
             <StatTile
               label="Batches near expiry"
               value={String(d.kpis.nearExpiry)}
@@ -285,7 +218,10 @@ export function DashboardView() {
               <Card className="lg:col-span-2">
                 <CardHeader>
                   <CardTitle className="text-base">Sales — last 12 months</CardTitle>
-                  <p className="text-xs text-text-muted">Invoice C&amp;F totals, cancelled invoices excluded</p>
+                  <p className="text-xs text-text-muted">
+                    Invoiced goods value — excludes air freight, handling &amp; documentation charges; cancelled invoices
+                    excluded
+                  </p>
                 </CardHeader>
                 <CardContent>
                   <EChart
@@ -347,42 +283,51 @@ export function DashboardView() {
             </div>
           )}
 
+          {/* Phase 9b: the low-stock chart is gone — recent orders and expiring batches share the row. */}
           <div className="grid gap-4 lg:grid-cols-3">
-            <Card className="lg:col-span-2">
-              <CardHeader>
-                <CardTitle className="text-base">Stock near the low-stock threshold</CardTitle>
-                <p className="text-xs text-text-muted">
-                  Products with stock up to 3× their threshold; dashed line = each product&apos;s threshold
-                </p>
-              </CardHeader>
-              <CardContent>
-                {d.stockLevels.length === 0 ? (
-                  <p className="flex items-center justify-center gap-2 py-16 text-sm text-text-secondary">
-                    <CheckCircle2 className="size-4 text-success" /> Every product is well above its threshold.
-                  </p>
-                ) : (
-                  <EChart
-                    kind="bar"
-                    categories={d.stockLevels.map((s) => s.brandName)}
-                    series={[
-                      {
-                        name: "Stock",
-                        kind: "number",
-                        data: d.stockLevels.map((s) => s.stock),
-                      },
-                      {
-                        name: "Threshold",
-                        kind: "number",
-                        data: d.stockLevels.map((s) => s.threshold),
-                        reference: true,
-                      },
-                    ]}
-                    ariaLabel="Products with stock near their low-stock threshold"
-                  />
-                )}
-              </CardContent>
-            </Card>
-            <Card>
+            {canSee("/orders") && (
+              <Card className="lg:col-span-2">
+                <CardHeader className="flex flex-row items-center justify-between">
+                  <div>
+                    <CardTitle className="text-base">Recent orders</CardTitle>
+                    <p className="text-xs text-text-muted">Goods value — excluding air freight, handling &amp; documentation</p>
+                  </div>
+                  <Link href="/orders" className="text-sm text-primary hover:underline">
+                    View all
+                  </Link>
+                </CardHeader>
+                <CardContent>
+                  {d.recentOrders.length === 0 ? (
+                    <p className="py-6 text-center text-sm text-text-secondary">No orders yet.</p>
+                  ) : (
+                    <table className="w-full text-sm">
+                      <tbody>
+                        {d.recentOrders.map((o) => (
+                          <tr key={o.id} className="border-b last:border-0">
+                            <td className="py-2 pr-3">
+                              <Link
+                                href={`/orders/${o.id}`}
+                                className="inline-flex items-center gap-2 font-mono text-xs font-medium hover:text-primary"
+                              >
+                                <FileText className="size-3.5 text-text-muted" />
+                                {o.orderNumber}
+                              </Link>
+                            </td>
+                            <td className="py-2 pr-3">{o.customer}</td>
+                            <td className="py-2 pr-3">
+                              <OrderStatusBadge status={o.status} />
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono">{formatUsd(o.total)}</td>
+                            <td className="py-2 text-right text-text-secondary">{formatDate(o.createdAt)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+            <Card className={canSee("/orders") ? undefined : "lg:col-span-3"}>
               <CardHeader>
                 <CardTitle className="text-base">Expiring soon</CardTitle>
                 <p className="text-xs text-text-muted">Batches with stock, expired or within 6 months</p>
@@ -411,46 +356,6 @@ export function DashboardView() {
               </CardContent>
             </Card>
           </div>
-
-          {canSee("/orders") && (
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between">
-                <CardTitle className="text-base">Recent orders</CardTitle>
-                <Link href="/orders" className="text-sm text-primary hover:underline">
-                  View all
-                </Link>
-              </CardHeader>
-              <CardContent>
-                {d.recentOrders.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-text-secondary">No orders yet.</p>
-                ) : (
-                  <table className="w-full text-sm">
-                    <tbody>
-                      {d.recentOrders.map((o) => (
-                        <tr key={o.id} className="border-b last:border-0">
-                          <td className="py-2 pr-3">
-                            <Link
-                              href={`/orders/${o.id}`}
-                              className="inline-flex items-center gap-2 font-mono text-xs font-medium hover:text-primary"
-                            >
-                              <FileText className="size-3.5 text-text-muted" />
-                              {o.orderNumber}
-                            </Link>
-                          </td>
-                          <td className="py-2 pr-3">{o.customer}</td>
-                          <td className="py-2 pr-3">
-                            <OrderStatusBadge status={o.status} />
-                          </td>
-                          <td className="py-2 pr-3 text-right font-mono">{formatUsd(o.total)}</td>
-                          <td className="py-2 text-right text-text-secondary">{formatDate(o.createdAt)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </CardContent>
-            </Card>
-          )}
         </>
       )}
     </div>

@@ -7,8 +7,10 @@ import {
   money,
   PdfDocument,
   SignatureBlock,
+  StampBlock,
   type BankBlock,
   type PdfSignature,
+  type PdfStamp,
 } from "@/components/pdf/PdfLayout";
 import type { CompanyProfile } from "@/lib/company-profile";
 import { cnfTotalLabel, SHIPPING_MODE, TOTAL_LABELS } from "@/lib/constants";
@@ -71,7 +73,21 @@ export interface ProformaData {
   bank: BankBlock | null;
   /** PI only (Phase 7d): the PI's e-signature, printed above the line. Quotations have none. */
   signature?: PdfSignature | null;
+  /** PI only (Phase 9a): the company stamp, printed in the centre of the footer row. */
+  stamp?: PdfStamp | null;
+  /**
+   * PI only (Phase 9a): advance payments received, printed under the total as red "Less" rows and a bold
+   * "Balance payable". Never set for quotations (the CI and packing list have their own templates).
+   */
+  advances?: { receivedOn: string; reference: string | null; amountUsd: number }[];
+  balancePayableUsd?: number;
 }
+
+/** "05/12/2026" from an ISO date (YYYY-MM-DD), as on the client's sample. */
+const ddmmyyyy = (iso: string) => {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return `${d}/${m}/${y}`;
+};
 
 const KINDS = {
   quotation: {
@@ -79,12 +95,16 @@ const KINDS = {
     docTitle: "Quotation",
     closing: "This quotation is an offer only and is not an invoice. Prices are subject to confirmation.",
     signature: false,
+    stamp: false,
+    advances: false,
   },
   proforma: {
     heading: "PROFORMA INVOICE",
     docTitle: "Proforma",
     closing: "Thank you for your business. This proforma invoice is not a final invoice.",
     signature: true,
+    stamp: true, // Phase 9a: centre of the footer row
+    advances: true, // Phase 9a: advance payments print on the PI only
   },
 } as const;
 
@@ -103,6 +123,8 @@ export function PriceDocument({
   data: ProformaData;
 }) {
   const k = KINDS[kind];
+  const stamp = k.stamp ? (data.stamp ?? null) : null;
+  const advances = data.advances ?? [];
   const goods = data.items.reduce((s, i) => s + i.totalUsd, 0);
   const charges = data.airFreight;
   const c = data.customer;
@@ -217,6 +239,21 @@ export function PriceDocument({
             <td>{data.showFreight ? `${cnfTotalLabel(data.cnfDestination)} (US$)` : "Total (US$)"}</td>
             <td className="num">{money(data.totalCnf)}</td>
           </tr>
+          {k.advances &&
+            advances.map((a, i) => (
+              <tr key={i} className="advance">
+                <td>
+                  Less: Advance received ({[ddmmyyyy(a.receivedOn), a.reference].filter(Boolean).join(", ")})
+                </td>
+                <td className="num">-{money(a.amountUsd)}</td>
+              </tr>
+            ))}
+          {k.advances && advances.length > 0 && (
+            <tr className="balance">
+              <td>Balance payable (US$)</td>
+              <td className="num">{money(data.balancePayableUsd ?? data.totalCnf)}</td>
+            </tr>
+          )}
         </tbody>
       </table>
       <p className="words">{data.amountInWords}</p>
@@ -232,10 +269,19 @@ export function PriceDocument({
         </div>
       )}
 
-      {k.signature && (
+      {(k.signature || stamp) && (
         <div className="footer-row">
           <div className="muted">Date: {docDate(data.createdAt)}</div>
-          <SignatureBlock signature={data.signature} text={`For ${company.name}`} fallbackLabel="Authorised signature" />
+          <StampBlock stamp={stamp} />
+          {k.signature ? (
+            <SignatureBlock
+              signature={data.signature}
+              text={`For ${company.name}`}
+              fallbackLabel="Authorised signature"
+            />
+          ) : (
+            <div />
+          )}
         </div>
       )}
 

@@ -1,12 +1,12 @@
 import "server-only";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createElement, type ReactElement } from "react";
 import { CommercialInvoice } from "@/components/pdf/CommercialInvoice";
 import { PackingList } from "@/components/pdf/PackingList";
 import { ProformaInvoice, type ProformaData } from "@/components/pdf/ProformaInvoice";
 import { QuotationPdf } from "@/components/pdf/QuotationPdf";
-import type { PdfSignature } from "@/components/pdf/PdfLayout";
-import { customers, db, invoices, orders, signatures } from "@/db";
+import type { PdfSignature, PdfStamp } from "@/components/pdf/PdfLayout";
+import { companyStamps, customers, db, orders, signatures } from "@/db";
 import { errors } from "@/lib/api";
 import { getCompanyProfile, imageDataUri } from "@/lib/company-profile";
 import { getInvoiceDetail, invoicePartiesForOrder } from "@/lib/invoices";
@@ -35,6 +35,20 @@ async function loadPdfSignature(signatureId: string | null): Promise<PdfSignatur
     .select({ label: signatures.label, imageUrl: signatures.imageUrl })
     .from(signatures)
     .where(eq(signatures.id, signatureId))
+    .limit(1);
+  return s ? { label: s.label, dataUri: await imageDataUri(s.imageUrl) } : null;
+}
+
+/**
+ * A company stamp as printed (Phase 9a). Like signatures, a soft-deleted stamp still prints on documents that
+ * already reference it — only the picker hides it — so `is_deleted` is not filtered here.
+ */
+async function loadPdfStamp(stampId: string | null): Promise<PdfStamp | null> {
+  if (!stampId) return null;
+  const [s] = await db
+    .select({ label: companyStamps.label, imageUrl: companyStamps.imageUrl })
+    .from(companyStamps)
+    .where(eq(companyStamps.id, stampId))
     .limit(1);
   return s ? { label: s.label, dataUri: await imageDataUri(s.imageUrl) } : null;
 }
@@ -123,7 +137,11 @@ export async function proformaPdf(id: string, companyId: string | null): Promise
     }
   }
 
-  const [company, signature] = await Promise.all([getCompanyProfile(order.companyId), loadPdfSignature(order.signatureId)]);
+  const [company, signature, stamp] = await Promise.all([
+    getCompanyProfile(order.companyId),
+    loadPdfSignature(order.signatureId),
+    loadPdfStamp(order.stampId),
+  ]);
   return {
     element: createElement(ProformaInvoice, {
       company,
@@ -141,14 +159,18 @@ export async function proformaPdf(id: string, companyId: string | null): Promise
         showBankDetails: order.showBankDetails,
         showOtherDetails: order.showOtherDetails,
         airFreight: order.airFreight,
-        totalCnf: order.totalCnf,
-        amountInWords: usdAmountInWords(toCents(order.totalCnf)),
+        totalCnf: order.piTotalUsd, // piTotalCents: = total_cnf (C&F with freight on, goods with it off)
+        amountInWords: usdAmountInWords(toCents(order.piTotalUsd)),
         cnfDestination: order.cnfDestination,
         paymentTerms: order.paymentTerms,
         marks: order.marks,
         notes: order.notes,
         bank: order.bank,
         signature, // Phase 7d: printed above the line, as on the CI
+        stamp, // Phase 9a: centre of the footer row
+        // Phase 9a: advances print on the PI only (never the CI, QT or packing list). Amount in words stays on the total.
+        advances: order.advancePayments.map((a) => ({ receivedOn: a.receivedOn, reference: a.reference, amountUsd: a.amountUsd })),
+        balancePayableUsd: order.balancePayableUsd,
       },
     }),
     options: {
@@ -179,10 +201,11 @@ export async function invoicePreviewPdf(id: string, companyId: string | null): P
     throw errors.conflict("The invoice preview is available once batches are assigned and before the invoice is created.");
   }
 
-  const [company, parties, signature] = await Promise.all([
+  const [company, parties, signature, stamp] = await Promise.all([
     getCompanyProfile(detail.companyId),
     invoicePartiesForOrder(db, row.order, row.customer),
     loadPdfSignature(row.order.signatureId),
+    loadPdfStamp(row.order.stampId),
   ]);
 
   // Same totals as finalize: freight always counts on the CI, whatever the PI showed.
@@ -232,6 +255,7 @@ export async function invoicePreviewPdf(id: string, companyId: string | null): P
         amountInWords: usdAmountInWords(totalCents),
         bank: detail.bank,
         signature,
+        stamp,
       },
     }),
     options: {
@@ -246,9 +270,10 @@ export async function invoicePdf(id: string, companyId: string | null): Promise<
   const inv = await getInvoiceDetail(id, companyId, { costs: false });
   if (!inv) return null;
 
-  const [company, signatureUri] = await Promise.all([
+  const [company, signatureUri, stamp] = await Promise.all([
     getCompanyProfile(inv.companyId),
     inv.signature ? imageDataUri(inv.signature.imageUrl) : Promise.resolve(null),
+    loadPdfStamp(inv.stampId),
   ]);
 
   return {
@@ -293,6 +318,7 @@ export async function invoicePdf(id: string, companyId: string | null): Promise<
         amountInWords: inv.amountInWords ?? usdAmountInWords(toCents(inv.totalAmountUsd)),
         bank: inv.bank,
         signature: inv.signature ? { label: inv.signature.label, dataUri: signatureUri } : null,
+        stamp,
       },
     }),
     options: {
@@ -307,17 +333,12 @@ export async function invoicePdf(id: string, companyId: string | null): Promise<
 export async function packingListPdf(id: string, companyId: string | null): Promise<PdfDocument | null> {
   const pl = await getPackingList(id, companyId);
   if (!pl) return null;
-  // Phase 7d: the live invoice's signature (getPackingList drops a cancelled CI's id), else the PI's.
-  const [[sig], company] = await Promise.all([
-    db
-      .select({ invoiceSignatureId: invoices.signatureId, orderSignatureId: orders.signatureId })
-      .from(orders)
-      .leftJoin(invoices, pl.invoiceId ? eq(invoices.id, pl.invoiceId) : sql`false`)
-      .where(eq(orders.id, pl.orderId))
-      .limit(1),
+  // Phase 9a: only what is set on the packing list itself (the 7d invoice/PI fallback is gone).
+  const [company, signature, stamp] = await Promise.all([
     getCompanyProfile(pl.companyId),
+    loadPdfSignature(pl.signatureId),
+    loadPdfStamp(pl.stampId),
   ]);
-  const signature = await loadPdfSignature(sig?.invoiceSignatureId ?? sig?.orderSignatureId ?? null);
 
   return {
     element: createElement(PackingList, {
@@ -333,12 +354,13 @@ export async function packingListPdf(id: string, companyId: string | null): Prom
         cbm: pl.cbm,
         marks: pl.marks,
         items: pl.items.map((i) => ({
-          cartonStart: i.cartonStart,
-          cartonEnd: i.cartonEnd,
+          cartonNo: i.cartonNo,
+          sharesCarton: i.sharesCarton,
           description: i.description,
           packingDetails: i.packingDetails,
         })),
         signature,
+        stamp,
       },
     }),
     options: {

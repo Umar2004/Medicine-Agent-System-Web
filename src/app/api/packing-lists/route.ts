@@ -14,7 +14,6 @@ import {
   packingHeaderValues,
 } from "@/lib/packing-lists";
 import { requireAnyModule, requirePermission } from "@/lib/permissions";
-import { orderShortOfStockSql } from "@/lib/products";
 import { getRequestMeta } from "@/lib/request-meta";
 import { packingListCreateSchema } from "@/lib/validations";
 
@@ -27,13 +26,10 @@ const STATES: Record<string, OrderStatus[]> = {
   completed: ["completed"],
 };
 
-/** A confirmed order needs more of some product than is on hand (Phase 8, same rule as the PI's stock card). */
-const STOCK_SHORT = sql<boolean>`("app"."orders"."status" = 'confirmed' and ${orderShortOfStockSql(sql`"app"."orders"."id"`)})`;
-
 /**
- * GET ?state=all|to_pack|packed|invoiced|completed&stock=short|ready&orderId=&search= — one row per order from
- * `confirmed` on, with its packing list (if any) and live invoice (Phase 7: the packing list belongs to the order).
- * `stock` (dashboard, Phase 8): confirmed orders waiting for stock (`short`) or ready to pack (`ready`).
+ * GET ?state=all|to_pack|packed|invoiced|completed&orderId=&search= — one row per order from `confirmed` on, with its
+ * packing list (if any) and live invoice (Phase 7: the packing list belongs to the order). Phase 9b: the `stock`
+ * filter is gone; an old `?stock=` link is ignored (unfiltered list).
  */
 export const GET = handler(async (req) => {
   const user = await requireAuth(req);
@@ -47,12 +43,8 @@ export const GET = handler(async (req) => {
   const statuses = STATES[params.get("state") ?? "all"];
   if (!statuses) throw errors.badRequest("Invalid state");
   const search = params.get("search")?.trim();
-  const stock = params.get("stock");
-  if (stock && stock !== "short" && stock !== "ready") throw errors.badRequest("Invalid stock filter");
 
   const where = and(
-    stock ? eq(orders.status, "confirmed") : undefined,
-    stock === "short" ? STOCK_SHORT : stock === "ready" ? sql`not ${STOCK_SHORT}` : undefined,
     companyScope(orders.companyId, companyId),
     eq(orders.isDeleted, false),
     inArray(orders.status, statuses),
@@ -84,7 +76,6 @@ export const GET = handler(async (req) => {
         invoiceId: invoices.id,
         invoiceNumber: invoices.invoiceNumber,
         invoiceStatus: invoices.status,
-        stockShort: STOCK_SHORT,
         updatedAt: sql<string>`greatest(${orders.updatedAt}, coalesce(${packingLists.updatedAt}, ${orders.updatedAt}))`,
       })
       .from(orders)
@@ -122,7 +113,7 @@ export const POST = handler(async (req) => {
   const input = await parseBody(req, packingListCreateSchema);
   const id = await db.transaction(async (tx) => {
     // The order lock also serialises two users creating a list at once.
-    await lockOrderForPacking(tx, input.orderId, companyId);
+    const order = await lockOrderForPacking(tx, input.orderId, companyId);
     const [existing] = await tx
       .select({ id: packingLists.id })
       .from(packingLists)
@@ -138,7 +129,15 @@ export const POST = handler(async (req) => {
       .limit(1);
     const [row] = await tx
       .insert(packingLists)
-      .values({ orderId: input.orderId, invoiceId: live?.id ?? null, companyId, ...packingHeaderValues(input) })
+      .values({
+        orderId: input.orderId,
+        invoiceId: live?.id ?? null,
+        companyId,
+        ...packingHeaderValues(input),
+        // Phase 9a: start with the PI's e-signature and stamp; after that the list keeps its own.
+        signatureId: order.signatureId,
+        stampId: order.stampId,
+      })
       .returning({ id: packingLists.id });
     await insertPackingItems(tx, row.id, input.items);
     return row.id;
